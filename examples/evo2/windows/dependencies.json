@@ -1,0 +1,79 @@
+[
+  {
+    "name": "gufo-v0.44.0-windows-x86_64.zip",
+    "url": "https://github.com/gufo-org/gufo/releases/download/v0.44.0/gufo-v0.44.0-windows-x86_64.zip",
+    "size": 372295370,
+    "hash": "36ee1a76cc6a70cbde8e1ea41032901c100d9664d5b5d91f253a23b87e8a4d3f",
+    "kind": "runtime"
+  },
+  {
+    "name": "python-3.12.10-embed-amd64.zip",
+    "kind": "python",
+    "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+    "size": 11133606,
+    "hash": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
+  },
+  {
+    "name": "werkzeug-3.1.9-py3-none-any.whl",
+    "size": 228700,
+    "kind": "wheel",
+    "hash": "6392e50c78460ba618e5b21f08a71f59c99ce99cdc6cf6e3dd7e6ccca8754fab",
+    "url": "https://files.pythonhosted.org/packages/a1/38/df03f564f43cec2684823f3cccae1a652ee7face1cbaa76fb223096e64d7/werkzeug-3.1.9-py3-none-any.whl"
+  },
+  {
+    "name": "markupsafe-3.0.4-cp312-cp312-win_amd64.whl",
+    "size": 14303,
+    "kind": "wheel",
+    "hash": "11935df9bf455ed0c04eb87bcd720f02b1fe5e02128a9430f23aed6f93336fc7",
+    "url": "https://files.pythonhosted.org/packages/3f/bf/62495e180b7000aaf30000fff849e933f74264638057176cf46852500adc/markupsafe-3.0.4-cp312-cp312-win_amd64.whl"
+  },
+  {
+    "name": "jinja2-3.1.6-py3-none-any.whl",
+    "size": 134899,
+    "kind": "wheel",
+    "hash": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+    "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl"
+  },
+  {
+    "name": "itsdangerous-2.2.0-py3-none-any.whl",
+    "size": 16234,
+    "kind": "wheel",
+    "hash": "c6242fc49e35958c8b15141343aa660db5fc54d4f13a1db01a3f5891b98700ef",
+    "url": "https://files.pythonhosted.org/packages/04/96/92447566d16df59b2a776c0fb82dbc4d9e07cd95062562af01e408583fc4/itsdangerous-2.2.0-py3-none-any.whl"
+  },
+  {
+    "name": "click-8.5.1-py3-none-any.whl",
+    "size": 126163,
+    "kind": "wheel",
+    "hash": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+    "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl"
+  },
+  {
+    "name": "blinker-1.9.0-py3-none-any.whl",
+    "size": 8458,
+    "kind": "wheel",
+    "hash": "ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc",
+    "url": "https://files.pythonhosted.org/packages/10/cb/f2ad4230dc2eb1a74edf38f1a38b9b52277f75bef262d8908e60d957e13c/blinker-1.9.0-py3-none-any.whl"
+  },
+  {
+    "name": "colorama-0.4.6-py2.py3-none-any.whl",
+    "size": 25335,
+    "kind": "wheel",
+    "hash": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+    "url": "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl"
+  },
+  {
+    "name": "waitress-3.0.2-py3-none-any.whl",
+    "size": 56232,
+    "kind": "wheel",
+    "hash": "c56d67fd6e87c2ee598b76abdd4e96cfad1f24cacdea5078d382b1f9d7b5ed2e",
+    "url": "https://files.pythonhosted.org/packages/8d/57/a27182528c90ef38d82b636a11f606b0cbb0e17588ed205435f8affe3368/waitress-3.0.2-py3-none-any.whl"
+  },
+  {
+    "name": "flask-3.1.3-py3-none-any.whl",
+    "size": 103424,
+    "kind": "wheel",
+    "hash": "f4bcbefc124291925f1a26446da31a5178f9483862233b23c0c96a20701f670c",
+    "url": "https://files.pythonhosted.org/packages/7f/9c/34f6962f9b9e9c71f6e5ed806e0d0ff03c9d1b0b2340088a0cf4bce09b18/flask-3.1.3-py3-none-any.whl"
+  }
+]

@@ -8,6 +8,18 @@ A Windows-focused fork of [Gufo v0.44.0](https://github.com/gufo-org/gufo/tree/v
 
 ## Windows installation
 
+### Prebuilt Windows x64 package
+
+[Download Gufo EVO 2 for gfx1151](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2/Gufo-EVO2-v0.44.0-windows-x86_64-gfx1151.zip) · [SHA256](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2/SHA256SUMS.txt) · [Installation options](examples/evo2/windows/README.txt)
+
+1. Verify the ZIP with PowerShell `Get-FileHash .\Gufo-EVO2-v0.44.0-windows-x86_64-gfx1151.zip` and compare the result with SHA256SUMS.txt. Extract the entire archive and run **Install.cmd** as a normal user.
+2. The installer downloads the verified runtime, embedded Python and GUI dependencies (about 385 MB). Allow 2.5 GB free plus your models. No compiler is needed. It adds a desktop shortcut and a dedicated OpenCode provider. OpenCode and GGUF files are separate.
+3. Launch **Gufo EVO 2**, select a compatible model and save the preset. Restart OpenCode to see the provider. The first generation loads the model. The launcher listens on 8090 and the engine uses 8080.
+
+This is an unsigned community build for Windows 11 x64. The scripts in [examples/evo2/windows](examples/evo2/windows) are the installer sources. Use the packaged ZIP above for installation. The automatic GitHub source archives do not include the executable.
+
+### Build from source
+
 Build from the `codex/evo2-gfx1151` branch. Upstream Gufo release ZIPs contain the upstream engine. Model weights, projectors and private client settings are supplied separately.
 
 ### 1. Prepare the machine
