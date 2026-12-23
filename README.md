@@ -1,3 +1,5 @@
+> **EVO 2 fork** based on v0.44.0. See the [Windows build, long-context measurements and optional OpenAI gateway](examples/evo2/README.md). Release links below point to upstream Gufo.
+
 # Gufo: The ***Open Source*** AMD Ryzen AI engine
 
 <p align="center">

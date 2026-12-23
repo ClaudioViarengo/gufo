@@ -924,6 +924,27 @@ bool Executor::PleFetch(Session& session, std::span<const std::int32_t> tokens,
             std::span<std::uint32_t>(host_rows_.data(), n * c.ple_heads));
       }
       if (shared == tokens.size()) {
+        // Only a complete, validated prefetch can be copied early. The
+        // previous forward has drained. All readers rendezvous at WaitPle.
+        const auto count = shared * c.PleEmbeddingDim();
+        if (count >= 262144) {
+          if (prefetch_.ready || prefetch_.pending) {
+            try {
+              ple_copy_ = std::async(
+                  std::launch::async,
+                  [this, pending = prefetch_.pending,
+                   src = prefetch_.rows.data(), dst = host_emb_, count] {
+                    if (pending && !ngram_->WaitRead())
+                      return false;
+                    std::copy_n(src, count, dst);
+                    return true;
+                  });
+              prefetch_.pending = false;
+            } catch (const std::exception&) {
+              // Synchronous fallback below if no worker is available.
+            }
+          }
+        }
         ple_cold_ = false;
         return true;
       }
@@ -981,7 +1002,9 @@ bool Executor::WaitPle(std::string* error_msg) const {
   if (ok && prefetch_.claimed != 0) {
     FinishPrefetch();
     ok = prefetch_.ready;
-    if (ok) {
+    if (ple_copy_.valid()) {
+      ok = ple_copy_.get();
+    } else if (ok) {
       std::copy_n(prefetch_.rows.data(),
                   prefetch_.claimed * config().PleEmbeddingDim(), host_emb_);
     }

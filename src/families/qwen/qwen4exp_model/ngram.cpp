@@ -190,8 +190,11 @@ std::unique_ptr<NgramTable> NgramTable::OpenRows(
   t->read_row_ = std::move(read_row);
   if (!resident) {
     t->cache_count_ = std::bit_floor(kCacheBytes / t->row_bytes_);
-    t->cache_entries_ = std::make_unique<CacheEntry[]>(t->cache_count_);
-    t->cache_rows_.resize(t->cache_count_ * t->row_bytes_);
+    // Bound the optional second level to 1/8 of primary (at most 16 MiB).
+    t->victim_count_ = t->cache_count_ / 8;
+    const auto slots = t->cache_count_ + t->victim_count_;
+    t->cache_entries_ = std::make_unique<CacheEntry[]>(slots);
+    t->cache_rows_.resize(slots * t->row_bytes_);
   }
   t->rows_ = rows;
   t->base_offset_ = file_offset;
@@ -359,7 +362,7 @@ bool NgramTable::LoadResident(std::string* error_msg) {
     // resident table never touches them again.
     file = std::exchange(file_, platform::kInvalidFile);
     warm_file = std::exchange(warm_file_, platform::kInvalidFile);
-    cache_count_ = 0;
+    cache_count_ = victim_count_ = 0;
     cache_entries_.reset();
     cache_rows_ = {};
   }
@@ -415,17 +418,33 @@ bool NgramTable::ReadCached(std::uint32_t row, float* dst) {
   if (cache_count_ == 0) {
     return false;
   }
-  const std::size_t slot = (row * 2654435761U) & (cache_count_ - 1);
-  CacheEntry& entry = cache_entries_[slot];
-  if (entry.busy.test_and_set(std::memory_order_acquire)) {
-    return false;
+  const std::size_t first =
+      ((row ^ (row >> 16)) * 2654435761U) & (cache_count_ - 1);
+  // A second independent position avoids conflict misses on repeated code.
+  for (std::size_t slot :
+       {first, (first ^ ((row >> 9) | 1U)) & (cache_count_ - 1)}) {
+    CacheEntry& entry = cache_entries_[slot];
+    if (entry.busy.test_and_set(std::memory_order_acquire))
+      continue;
+    const bool hit = entry.valid && entry.row == row;
+    if (hit)
+      DecodeRow(cache_rows_.data() + slot * row_bytes_, dst, row);
+    entry.busy.clear(std::memory_order_release);
+    if (hit)
+      return true;
   }
-  const bool hit = entry.valid && entry.row == row;
-  if (hit) {
-    DecodeRow(cache_rows_.data() + slot * row_bytes_, dst, row);
+  if (victim_count_) {
+    const auto index = Victim(row);
+    auto& entry = cache_entries_[index];
+    if (!entry.busy.test_and_set(std::memory_order_acquire)) {
+      const bool hit = entry.valid && entry.row == row;
+      if (hit)
+        DecodeRow(cache_rows_.data() + index * row_bytes_, dst, row);
+      entry.busy.clear(std::memory_order_release);
+      return hit;
+    }
   }
-  entry.busy.clear(std::memory_order_release);
-  return hit;
+  return false;
 }
 
 bool NgramTable::ReadOne(std::uint32_t row, float* dst,
@@ -443,10 +462,9 @@ bool NgramTable::ReadOne(std::uint32_t row, float* dst,
   }
   auto* base = buf.data();
   const std::size_t slot =
-      cache_count_ != 0 ? (row * 2654435761U) & (cache_count_ - 1) : 0;
-  CacheEntry* entry = cache_count_ != 0 ? &cache_entries_[slot] : nullptr;
-  std::uint8_t* cached =
-      entry != nullptr ? cache_rows_.data() + slot * row_bytes_ : nullptr;
+      cache_count_ != 0
+          ? ((row ^ (row >> 16)) * 2654435761U) & (cache_count_ - 1)
+          : 0;
   if (read_row_) {
     if (!read_row_(file_, row, base, row_bytes_)) {
       return false;
@@ -471,12 +489,34 @@ bool NgramTable::ReadOne(std::uint32_t row, float* dst,
     owner->disk_reads_.fetch_add(1, std::memory_order_relaxed);
   // Cache only a complete row, still in its original quantized format.
   // A busy slot is skipped; readers never wait for another row's I/O.
-  if (entry != nullptr &&
-      !entry->busy.test_and_set(std::memory_order_acquire)) {
-    std::memcpy(cached, base, row_bytes_);
-    entry->row = row;
-    entry->valid = true;
-    entry->busy.clear(std::memory_order_release);
+  if (cache_count_ != 0) {
+    const auto second = (slot ^ ((row >> 9) | 1U)) & (cache_count_ - 1);
+    for (const auto index : {slot, second}) {
+      auto& entry = cache_entries_[index];
+      if (entry.busy.test_and_set(std::memory_order_acquire))
+        continue;
+      const bool store = !entry.valid || entry.row == row || index == second;
+      if (store) {
+        auto* target = cache_rows_.data() + index * row_bytes_;
+        if (victim_count_ && entry.valid && entry.row != row) {
+          const auto alt = Victim(entry.row);
+          auto& evicted = cache_entries_[alt];
+          if (!evicted.busy.test_and_set(std::memory_order_acquire)) {
+            std::memcpy(cache_rows_.data() + alt * row_bytes_, target,
+                        row_bytes_);
+            evicted.row = entry.row;
+            evicted.valid = true;
+            evicted.busy.clear(std::memory_order_release);
+          }
+        }
+        std::memcpy(target, base, row_bytes_);
+        entry.row = row;
+        entry.valid = true;
+      }
+      entry.busy.clear(std::memory_order_release);
+      if (store)
+        break;
+    }
   }
   DecodeRow(base, dst, row);
   return true;

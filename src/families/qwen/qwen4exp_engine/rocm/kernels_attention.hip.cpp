@@ -827,9 +827,14 @@ __global__ void AttentionKernel(
 
 /// grid (heads, queries): merges the split partials of one row with the
 /// usual log-sum-exp rescaling.
+template<unsigned FixedSplits = 0>
 __global__ void AttentionMergeKernel(const float* partials, float* out,
                                      std::uint32_t heads, std::uint32_t d,
                                      std::uint32_t splits) {
+  if constexpr (FixedSplits != 0) {
+    splits = FixedSplits;
+    d = 256;
+  }
   const std::uint32_t h = blockIdx.x;
   const std::uint32_t t = blockIdx.y;
   const std::uint32_t i = threadIdx.x;
@@ -1841,8 +1846,14 @@ void Attention(const float* q, const __half* k_cache, const __half* v_cache,
     launch(AttentionKernel<4>, 4);
   }
   if (z > 1) {
-    hipLaunchKernelGGL(AttentionMergeKernel, dim3(heads, n_tokens),
-                       dim3(kThreads), 0, stream, partials, out, heads, d, z);
+    // gfx1151: eight splits are the single-session decode/verify path.
+    // Constant strides let clang unroll both loops without changing FP order.
+    if (z == 8 && d == 256)
+      hipLaunchKernelGGL(AttentionMergeKernel<8>, dim3(heads, n_tokens),
+                         dim3(kThreads), 0, stream, partials, out, heads, d, z);
+    else
+      hipLaunchKernelGGL(AttentionMergeKernel<>, dim3(heads, n_tokens),
+                         dim3(kThreads), 0, stream, partials, out, heads, d, z);
   }
 }
 
@@ -2013,7 +2024,7 @@ void AttentionBatch(const float* q, const std::uint32_t* mask,
                      mask_words, out, partials, nullptr, heads, kv_heads, d,
                      ratio, lists, counts, list_capacity, dense_extent, table);
   if (z > 1) {
-    hipLaunchKernelGGL(AttentionMergeKernel, dim3(heads, n_rows),
+    hipLaunchKernelGGL(AttentionMergeKernel<>, dim3(heads, n_rows),
                        dim3(kThreads), 0, stream, partials, out, heads, d, z);
   }
 }

@@ -234,6 +234,12 @@ private:
   std::unique_ptr<CacheEntry[]> cache_entries_;
   std::vector<std::uint8_t> cache_rows_;
   std::size_t cache_count_{0};
+  // Secondary, direct-mapped victim slots follow the two-choice primary.
+  std::size_t victim_count_{0};
+  [[nodiscard]] std::size_t Victim(std::uint32_t key) const noexcept {
+    const std::uint64_t mix = std::uint64_t{key} * 0x9e3779b97f4a7c15ULL;
+    return cache_count_ + ((mix >> 32) & (victim_count_ - 1));
+  }
   /// Resident mode: every encoded row, indexed by row number. Set before the
   /// first gather and never cleared.
   bool resident_{false};

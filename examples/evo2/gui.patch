@@ -1,0 +1,715 @@
+diff --git a/tools/gui/evo_bench.py b/tools/gui/evo_bench.py
+new file mode 100644
+index 0000000..4af6233
+--- /dev/null
++++ b/tools/gui/evo_bench.py
+@@ -0,0 +1,148 @@
++"""Local, single-flight paired prefill tests. No chat content is stored."""
++import http.client, json, os, re, secrets, threading, time
++from pathlib import Path
++from urllib.parse import urlsplit
++from collections import deque
++from datetime import datetime
++
++SIZES=(4096,102400,131072,196608,262144)
++def ram():
++    import ctypes as c
++    class Mem(c.Structure):
++        _fields_=[('size',c.c_uint32),('load',c.c_uint32)]+[(s,c.c_ulonglong) for s in 'total avail commit free virtual unused other'.split()]
++    m=Mem();m.size=c.sizeof(m)
++    if not c.windll.kernel32.GlobalMemoryStatusEx(c.byref(m)):return {}
++    return {f:round(getattr(m,f)/2**30,2) for f in ('total','avail','commit','free')}
++
++class Bench:
++    def __init__(self,root,snapshot):
++        self.path=Path(root)/'performance-results.json'
++        self.fail_path=Path(root)/'performance-failures.json'
++        try:self.failures=json.loads(self.fail_path.read_text('utf8'))[-40:]
++        except (OSError,ValueError):self.failures=[]
++        self.snapshot=snapshot
++        self.lock=threading.Lock()
++        self.cancel=threading.Event()
++        self.conn=None
++        self.state={'active':False,'stage':'Pronto'}
++        try:self.history=json.loads(self.path.read_text('utf8'))[-60:]
++        except (OSError,ValueError):self.history=[]
++    def status(self):
++        return dict(self.state,history=self.history,failures=self.failures)
++    def stop(self):
++        import socket
++        self.cancel.set()
++        try:self.conn.sock.shutdown(socket.SHUT_RDWR)
++        except (OSError,AttributeError):pass
++    def guard(self):
++        s=self.snapshot()
++        if self.cancel.is_set():raise ValueError('Test annullato')
++        if s['pid']!=self.pid or s['state']!='ready':raise ValueError('Il server è cambiato o si è fermato.')
++        if ram().get('avail',10)<1.5:raise ValueError('Test sospeso: meno di 1,5 GiB di RAM disponibili.')
++    def request(self,path,payload=None,stream=False):
++        self.guard()
++        c=self.conn=http.client.HTTPConnection('127.0.0.1',self.port,timeout=900 if stream else 30)
++        try:
++            start=time.monotonic()
++            c.request('POST' if payload is not None else 'GET',path,json.dumps(payload).encode() if payload is not None else None,{'Content-Type':'application/json'})
++            res=c.getresponse()
++            if res.status!=200:raise ValueError('Gufo HTTP %s: %s'%(res.status,res.read(360).decode(errors='replace')))
++            if not stream:return res.read()
++            first=None;usage={};done=False;reason=None
++            for line in res:
++                if self.cancel.is_set():raise ValueError('Test annullato')
++                if not line.startswith(b'data:'):continue
++                piece=line[5:].strip()
++                if piece==b'[DONE]':done=True;break
++                data=json.loads(piece)
++                if data.get('error'):raise ValueError(str(data['error'])[:200])
++                usage=data.get('usage') or usage
++                for item in data.get('choices',[]):
++                    if item.get('finish_reason'):reason=item['finish_reason']
++                    if item.get('delta',{}).get('content') and first is None:first=time.monotonic()
++            if first is None or not(done or reason):raise ValueError('Risposta incompleta.')
++            return usage,round((first-start)*1000),round(time.monotonic()-start,3)
++        finally:
++            c.close()
++            self.conn=None
++    def metrics(self):
++        vals={}
++        for line in self.request('/metrics').decode().splitlines():
++            if line.startswith('llamacpp:'):
++                k,n,*_=line.split()
++                vals[k[9:]]=float(n)
++        if vals.get('requests_processing',1) or vals.get('requests_deferred',1):
++            raise ValueError('Server occupato. Riprova a coda vuota.')
++        return vals
++    def start(self,target):
++        with self.lock:
++            if self.state['active']:raise ValueError('Benchmark già in corso.')
++            s=self.snapshot()
++            if s['state']!='ready':raise ValueError('Avvia prima il modello.')
++            url=urlsplit(s['base_url'])
++            if url.hostname!='127.0.0.1' or not url.port:raise ValueError('Solo server locali.')
++            self.pid=s['pid'];self.port=url.port;self.model=s['model_name']
++            args=s['command']
++            def arg(f,d):return args[args.index(f)+1] if f in args else d
++            self.ctx=int((s.get('props') or {}).get('default_generation_settings',{}).get('n_ctx') or arg('--context',0))
++            if target not in SIZES or target>self.ctx:raise ValueError('Seleziona una finestra entro il contesto attivo.')
++            self.config=dict(model=self.model,context=self.ctx,target=target,mode=arg('--speculative','off'),cache=arg('--cache-ram-bytes','auto'),vision='--mmproj' in args)
++            self.cancel.clear()
++            self.state=dict(active=True,stage='Preparazione',since=time.time(),target=target)
++            threading.Thread(target=self.run,daemon=True).start()
++    def run(self):
++        try:
++            self.metrics()
++            target=self.config['target']
++            size=min(target,self.ctx-1024)
++            seed=secrets.token_hex(6)
++            # Changing the first line isolates tests. Reuse identical code on the second turn.
++            sample=''.join('def item_%05d(x): return x + %d\n'%(i,(i*71)%997) for i in range(256))
++            def count(s):return len(json.loads(self.request('/tokenize',{'content':s}))['tokens'])
++            n=count(sample)
++            if not 100<n<100000:raise ValueError('Tokenizer incompatibile.')
++            lines=''.join('def item_%05d(x): return x + %d\n'%(i,(i*71)%997) for i in range(int(size*256/n)+600))
++            prefix='Test '+seed+'\n'+lines[:int(len(sample)*(size-95)/n)]
++            # Correct the estimate using the loaded tokenizer, keeping one Ki token of headroom.
++            for _ in range(3):
++                actual=count(prefix)
++                if actual<=size-55 and actual>=size-350:break
++                prefix=('Test '+seed+'\n'+lines)[:int(len(prefix)*(size-130)/actual)]
++            if abs(count(prefix)-size)>512:raise ValueError('Lunghezza non calibrabile per questo tokenizer.')
++            rows=[]
++            for i,phase in enumerate(('iniziale','riuso')):
++                self.state.update(stage='Passaggio %d/2 · %s'%(i+1,phase))
++                before=self.metrics()
++                payload=dict(model=self.model,temperature=0,stream=True,stream_options={'include_usage':True},
++                    max_tokens=96,reasoning_effort='off',messages=[dict(role='user',content=prefix+'\n# Prova '+str(i)+'\nScrivi i numeri da 1 a 100 separati da virgola, senza altro testo.')])
++                usage,ttft,seconds=self.request('/v1/chat/completions',payload,True)
++                time.sleep(.5)
++                after=self.metrics()
++                def diff(k):return after.get(k,0)-before.get(k,0)
++                hit=diff('prompt_tokens_cached_total');processed=diff('prompt_tokens_total')
++                prompt=usage.get('prompt_tokens') or (hit+processed)
++                generated=usage.get('completion_tokens') or diff('tokens_predicted_total')
++                if abs(prompt-size)>1024 or abs(prompt-hit-processed)>8 or generated>96 or abs(generated-diff('tokens_predicted_total'))>2:
++                    raise ValueError('Traffico concorrente o conteggi incoerenti. Ripeti il test a server libero.')
++                def rate(a,b):return round(a/b,2) if b>0 else None
++                rows.append(dict(phase=phase,prompt=int(prompt),cached=int(hit),generated=int(generated),ttft=ttft,seconds=seconds,
++                    reuse=rate(100*hit,prompt),prefill=rate(processed,diff('prompt_seconds_total')),decode=rate(generated,diff('tokens_predicted_seconds_total')),
++                    acceptance=rate(100*diff('spec_decode_num_accepted_tokens_total'),diff('spec_decode_num_draft_tokens_total')),available=ram().get('avail')))
++                self.state.update(rows=list(rows))
++            entry=dict(self.config,at=datetime.now().isoformat(timespec='seconds'),rows=rows)
++            tmp=self.path.with_suffix('.tmp')
++            updated=(self.history+[entry])[-60:]
++            tmp.write_text(json.dumps(updated,ensure_ascii=False),encoding='utf8')
++            os.replace(tmp,self.path)
++            self.history=updated
++            self.state.update(stage='Completato')
++        except Exception as e:
++            if not self.cancel.is_set() and ('device_lost' in str(e) or any('event=device_lost' in l for l in self.snapshot().get('logs',[]))):
++                self.failures=(self.failures+[dict(self.config,at=datetime.now().isoformat(timespec='seconds'),error='device_lost')])[-40:]
++                try:
++                    tmp=self.fail_path.with_suffix('.tmp')
++                    tmp.write_text(json.dumps(self.failures),'utf8')
++                    os.replace(tmp,self.fail_path)
++                except OSError:pass
++            self.state.update(stage='Annullato' if self.cancel.is_set() else 'Interrotto',error='Test annullato' if self.cancel.is_set() else str(e)[:350])
++        finally:self.state.update(active=False)
+diff --git a/tools/gui/evo_perf.py b/tools/gui/evo_perf.py
+new file mode 100644
+index 0000000..8a592ec
+--- /dev/null
++++ b/tools/gui/evo_perf.py
+@@ -0,0 +1,133 @@
++import ctypes as c
++from ctypes import wintypes as w
++import time,threading,shutil,re,os,json,subprocess
++from pathlib import Path
++from evo_bench import Bench,ram
++from flask import request,jsonify
++
++# English counter paths are independent of Windows display language.
++class Value(c.Structure):
++    _fields_=[('status',w.DWORD),('value',c.c_double)]
++class Item(c.Structure):
++    _fields_=[('name',w.LPWSTR),('v',Value)]
++class Counters:
++    def __init__(self):
++        self.p=c.WinDLL('pdh')
++        self.q=w.HANDLE()
++        self.counters={}
++        if self.p.PdhOpenQueryW(None,0,c.byref(self.q)):return
++        for key,path in {'gpu':r'GPU Engine(*)\Utilization Percentage','dedicated':r'GPU Adapter Memory(*)\Dedicated Usage','shared':r'GPU Adapter Memory(*)\Shared Usage','cpu':r'Processor(_Total)\% Processor Time','read':r'PhysicalDisk(_Total)\Disk Read Bytes/sec','write':r'PhysicalDisk(_Total)\Disk Write Bytes/sec','pages':r'Memory\Pages Input/sec'}.items():
++            h=w.HANDLE()
++            if not self.p.PdhAddEnglishCounterW(self.q,chr(92)+path,0,c.byref(h)):self.counters[key]=h
++        self.p.PdhCollectQueryData(self.q)
++    def sample(self,pid):
++        if not self.q or self.p.PdhCollectQueryData(self.q):return {}
++        result={}
++        for key,h in self.counters.items():
++            if key in ('gpu','shared','dedicated'):
++                sz=w.DWORD();count=w.DWORD()
++                self.p.PdhGetFormattedCounterArrayW(h,512,c.byref(sz),c.byref(count),None)
++                if not 0<sz.value<16000000:continue
++                data=c.create_string_buffer(sz.value)
++                if self.p.PdhGetFormattedCounterArrayW(h,512,c.byref(sz),c.byref(count),data):continue
++                vals=[x.v.value for x in (Item*count.value).from_buffer(data) if x.v.status<=1 and (key!='gpu' or x.name.startswith('pid_%s_'%pid))]
++                if vals:result[key]=round(max(vals)/(1 if key=='gpu' else 2**30),2)
++            else:
++                val=Value()
++                if not self.p.PdhGetFormattedCounterValue(h,512,None,c.byref(val)) and val.status<=1:
++                    result[key]=round(val.value/(2**20 if key in ('read','write') else 1),1)
++        return result
++
++def sensors():
++    # Optional read-only sensors. No kernel driver or polling service installed.
++    script="""$ErrorActionPreference='SilentlyContinue'
++    foreach ($ns in 'root/LibreHardwareMonitor','root/OpenHardwareMonitor'){
++      $s=Get-CimInstance -Namespace $ns -ClassName Sensor -OperationTimeoutSec 3
++      if($s){$s | Where-Object {($_.SensorType -eq 'Temperature' -or $_.SensorType -eq 'Power') -and $_.Name -match 'CPU Package|CPU Core|Tctl|GPU Core|GPU Package|GPU Total'} | Select-Object Name,SensorType,Value | ConvertTo-Json -Compress;break}
++    }"""
++    try:
++        out=subprocess.run([os.environ['SystemRoot']+r'\System32\WindowsPowerShell\v1.0\powershell.exe','-NoProfile','-NonInteractive','-Command',script],capture_output=True,timeout=10,creationflags=0x08000000).stdout
++        value=json.loads(out)
++        return value if isinstance(value,list) else [value]
++    except Exception:return []
++
++def summary(s):
++    logs=s['logs']
++    stats=[];errors=[];extra=dict(refused=sum('capture_refused' in line for line in logs))
++    for line in logs:
++        if 'event=acquire ' in line and 'lookup_reason=' in line:
++            extra['lookup']=dict(re.findall(r'\b(lookup_reason|common_tokens|unretained_tokens|selected_tokens|reuse)=(\w+)',line))
++        if 'event=vision_loaded ' in line:extra['vision_state']='Caricato'
++        if 'event=vision_released ' in line:extra['vision_state']='Rilasciato per memoria' if 'pressure' in line else 'Rilasciato per inattività'
++
++        if '[ERROR]' in line or 'Error loading model' in line:
++            errors.append(line[:400])
++        if 'event=ngram_table ' in line:extra['ngram']='resident=true' in line
++        if 'event=configured ' in line or 'event=state_capacity ' in line:
++            m=re.search(r'\b(capacity_bytes|per_request_bytes)=(\d+)',line)
++            if 'event=configured ' in line and m:extra['grant']=round(int(m[2])/2**30,2)
++            x=re.search(r'per_request_bytes=(\d+)',line)
++            if x:extra['session']=round(int(x[1])/2**30,2)
++        if 'event=completed' not in line or 'outcome=completed' not in line:continue
++        row={k:float(v) for k,v in re.findall(r'\b(prompt_tokens|cached_tokens|prefill_tokens|generated_tokens|ttft_ms|queue_ms|decode_tps|prefill_tps|acceptance_pct|ngram_disk_reads|ngram_cache_hits|cache_global_ledger_bytes)=(\d+(?:\.\d+)?)',line)}
++        if 'prompt_tokens' not in row:continue
++        row.update(at=line[11:19],reuse=round(100*row.get('cached_tokens',0)/max(1,row['prompt_tokens']),1))
++        stats.append(row)
++    return dict(rows=stats[-24:],errors=errors[-4:],**extra)
++
++def mount(app,manager,config_path,exit_event):
++    root=Path(config_path).parent
++    idle_path=root/'evo2-vision.txt'
++    idle_lock=threading.Lock()
++    try:idle=int(idle_path.read_text('ascii'))
++    except (ValueError,OSError):idle=60
++    if not 5<=idle<=3600:idle=60
++    os.environ['GUFO_EVO_VISION_IDLE_SECONDS']=str(idle)
++    @app.route('/api/performance/vision',methods=['GET','POST'])
++    def idle_seconds():
++        nonlocal idle
++        with idle_lock:
++            if request.method=='POST':
++                payload=request.get_json()
++                seconds=payload.get('seconds') if isinstance(payload,dict) else None
++                if type(seconds) is not int or not 5<=seconds<=3600:
++                    raise ValueError('Inserisci un numero intero da 5 a 3600.')
++                tmp=idle_path.with_suffix('.tmp')
++                tmp.write_text(str(seconds),'ascii')
++                tmp.replace(idle_path)
++                os.environ['GUFO_EVO_VISION_IDLE_SECONDS']=str(seconds)
++                idle=seconds
++            return jsonify(seconds=idle)
++    job=Bench(root,manager.snapshot)
++    last=[0];samples=[];hw=[];lock=threading.Lock()
++    def worker():
++        pdh=Counters();next_sensor=0
++        while not exit_event.wait(2):
++            now=time.monotonic()
++            if now-last[0]>12 and not job.state['active']:continue
++            pid=manager.snapshot()['pid']
++            sample=dict(at=time.time(),pid=pid,**ram())
++            try:sample.update(pdh.sample(pid))
++            except Exception:pass
++            with lock:
++                samples.append(sample);del samples[:-90]
++            if now>next_sensor:
++                hw[:]=sensors();next_sensor=now+(15 if hw else 300)
++    threading.Thread(target=worker,daemon=True).start()
++    @app.get('/api/performance')
++    def performance():
++        last[0]=time.monotonic()
++        s=manager.snapshot()
++        with lock:series=list(samples)
++        return jsonify(dict(job=job.status(),series=series,sensors=hw,ram=ram(),disk=round(shutil.disk_usage(root).free/2**30,1),pid=s['pid'],state=s['state'],**summary(s)))
++    @app.post('/api/performance/test')
++    def run():
++        payload=request.get_json()
++        if not isinstance(payload,dict) or type(payload.get('target'))!=int:raise ValueError('Finestra non valida.')
++        job.start(payload['target'])
++        return jsonify(ok=True)
++    @app.post('/api/performance/cancel')
++    def cancel():
++        job.stop()
++        return jsonify(ok=True)
++
+diff --git a/tools/gui/server.py b/tools/gui/server.py
+index 890626f..83abdcf 100644
+--- a/tools/gui/server.py
++++ b/tools/gui/server.py
+@@ -83,6 +83,9 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
+     except (ValueError, OSError) as exc:
+         document, load_error = new_document(), str(exc)
+
++    from evo_perf import mount
++    mount(app, manager, config_path, exit_event)
++
+     @app.before_request
+     def local_requests_only():
+         origin = request.headers.get("Origin")
+@@ -470,7 +473,14 @@ def main():
+     app = create_app(args.config, manager, exiting, args.port,
+                      extension_manager=ext_manager, setup_manager=setup_manager)
+     try:
+-        server = create_http_server(app, args.port)
++        key = os.environ.get("GUFO_GATEWAY_KEY")
++        if key:
++            if len(key) < 32 or not key.isascii() or not key.isprintable():
++                parser.error("GUFO_GATEWAY_KEY must contain at least 32 printable ASCII characters.")
++            import gufo_api
++            server = gufo_api.serve(app, manager, args.config, key, lambda: None, args.port)
++        else:
++            server = create_http_server(app, args.port)
+     except OSError as exc:
+         parser.exit(1, f"Cannot open launcher port {args.port}: {exc}\n")
+     signal.signal(signal.SIGINT, lambda *_: exiting.set())
+diff --git a/tools/gui/static/app.js b/tools/gui/static/app.js
+index 37ced92..bc1f536 100644
+--- a/tools/gui/static/app.js
++++ b/tools/gui/static/app.js
+@@ -10,6 +10,8 @@ import { createExtensionsDialog } from "./extensions-dialog.js";
+ import { createSetupView } from "./setup.js";
+ import { ask } from "./dialogs.js";
+
++import { createPerformance } from "./performance.js";
++let performanceView;
+ initLanguage();
+
+ let form, presets, extensionsDialog, setupView, defaultSettings, busy = false, closed = false;
+@@ -25,20 +27,16 @@ function isServerActive() {
+ }
+
+ function setView(view) {
+-  currentView = view === "setup" ? "setup" : "launcher";
+-  const isSetup = currentView === "setup";
+-  $("launcher-view").hidden = isSetup;
+-  $("setup-view").hidden = !isSetup;
+-  $("nav-launcher").classList.toggle("active", !isSetup);
+-  $("nav-setup").classList.toggle("active", isSetup);
+-  if (isSetup) {
+-    $("nav-setup").setAttribute("aria-current", "page");
+-    $("nav-launcher").removeAttribute("aria-current");
+-    setupView?.open();
+-  } else {
+-    $("nav-launcher").setAttribute("aria-current", "page");
+-    $("nav-setup").removeAttribute("aria-current");
++  currentView = view;
++  for (const key of ["launcher","performance","setup"]) {
++    const button = $("nav-"+key);
++    $(key+"-view").hidden = view !== key;
++    button.classList.toggle("active",view === key);
++    if(view === key) button.setAttribute("aria-current","page");
++    else button.removeAttribute("aria-current");
+   }
++  performanceView?.show(view === "performance");
++  if(view === "setup") setupView?.open();
+   updateControls();
+ }
+
+@@ -68,6 +66,7 @@ function updateControls() {
+   $("clear-settings").disabled = !form || busy || closed;
+   $("start-button").disabled = !form || busy || active || setupRunning || closed;
+   $("stop-button").disabled = busy || !active || state.state === "stopping" || closed;
++  $("terminate-server").disabled = $("stop-button").disabled;
+   $("exit-button").disabled = busy || closed;
+   presets?.render();
+   extensionsDialog?.syncServerState();
+@@ -147,6 +146,7 @@ $("clear-settings").addEventListener("click", () => {
+   edited();
+   notice("Settings cleared to defaults. Saved presets and the running server are unchanged.", true);
+ });
++$("terminate-server").addEventListener("click", () => $("stop-button").click());
+ $("stop-button").addEventListener("click", () => action(async () => {
+   if (await confirmBusyAction(runtime.state, "stop")) runtime.render(await api("stop", {}));
+ }));
+@@ -194,6 +194,16 @@ updateControls();
+     extensionInfo = result.extensions;
+     form = createSettingsForm(result.settings, result.families, result.modes, edited, result.extensions);
+     presets = createPresets(result, form, action, edited);
++    performanceView = createPerformance({
++      state: () => runtime.state, values: () => form.values(),
++      apply(patch) {
++        form.apply({...form.values(), ...patch});
++        edited();
++        setView("launcher");
++        notice("Modifiche pronte. Salva il preset e riavvia il modello.",true);
++      }
++    });
++    $("nav-performance").onclick = () => setView("performance");
+     extensionsDialog = createExtensionsDialog({
+       getExecutable: () => form.values().executable,
+       getExtensionInfo: () => extensionInfo,
+diff --git a/tools/gui/static/evo-idle.js b/tools/gui/static/evo-idle.js
+new file mode 100644
+index 0000000..dcb59f7
+--- /dev/null
++++ b/tools/gui/static/evo-idle.js
+@@ -0,0 +1,14 @@
++import { $, api } from "./api.js";
++const field=$("evo-idle"), save=$("evo-idle-save"), note=$("evo-idle-note");
++async function update(write) {
++  save.disabled=true;
++  try {
++    const data=await api("performance/vision",write?{seconds:field.valueAsNumber}:undefined);
++    field.value=data.seconds;
++    field.disabled=false;
++    if(write)note.textContent="Salvato per entrambi i modelli. Il valore si applica al prossimo avvio del motore EVO 2.";
++  }catch(e){note.textContent=e.message}
++  finally{save.disabled=field.disabled}
++}
++save.onclick=()=>{if(field.value && field.reportValidity())update(true)};
++update(false);
+diff --git a/tools/gui/static/performance.css b/tools/gui/static/performance.css
+new file mode 100644
+index 0000000..f49409f
+--- /dev/null
++++ b/tools/gui/static/performance.css
+@@ -0,0 +1,23 @@
++#performance-view{padding:18px 0;min-width:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
++#performance-view h1{font-size:clamp(20px,3vw,27px);margin:0 auto 0 0}
++#performance-view h3{margin:0 0 10px;font-size:15px}
++#performance-view p,#performance-view small{color:var(--muted);line-height:1.55;white-space:pre-line}
++#performance-view .pf-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
++#performance-view select{width:auto}
++#performance-view article{padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--surface);min-width:0;margin-top:14px}
++.pf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:0 14px}
++.pf-grid strong{display:block;color:var(--brand);font-size:23px;margin-top:6px}
++#performance-view canvas{width:100%;height:90px;display:block;margin-bottom:8px;background:var(--sunken);border-radius:5px}
++#pf-nav [aria-pressed=true]{color:var(--surface);background:var(--brand)}
++#performance-view #pf-error,#pf-check .warning{color:var(--danger-ink);font-weight:600}
++#performance-view article>div:not(.pf-line){overflow:auto;max-height:420px}
++#performance-view table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px;margin-top:10px}
++#performance-view :is(th,td){padding:10px;text-align:right;border-bottom:1px solid var(--line)}
++#performance-view tr>:first-child{text-align:left}
++#performance-view th{position:sticky;top:0;background:var(--sunken)}
++#pf-check li{padding:10px;border-bottom:1px solid var(--line)}
++@media(max-width:990px){.topbar,.topbar-left{flex-wrap:wrap;height:auto;gap:10px;padding-block:8px}.topbar-left nav{flex-wrap:wrap}}
++
++#performance-view #pf-error:empty{display:none}
++#performance-view article>div:not(.pf-line){scrollbar-gutter:stable}
++@media(max-width:520px){.topbar-actions{flex-wrap:wrap}.view-nav .nav-tab{padding-inline:8px}#performance-view article{padding:12px}}
+diff --git a/tools/gui/static/performance.js b/tools/gui/static/performance.js
+new file mode 100644
+index 0000000..3a3ace4
+--- /dev/null
++++ b/tools/gui/static/performance.js
+@@ -0,0 +1,141 @@
++import { $, api } from "./api.js";
++const fmt=(x,u="")=>Number.isFinite(x)?x.toLocaleString("it-IT",{maximumFractionDigits:2})+u:"—";
++const put=(key,v)=>$("pf-"+key).textContent=v;
++const cache=x=>x==="auto"?"Auto":x==="off"?"Off":fmt(+x/2**30," GiB");
++function table(id,headers,rows){
++ const box=$("pf-"+id);
++ if(!rows.length){box.textContent="Nessuna misura disponibile.";return}
++ const t=document.createElement("table");
++ for(const [i,row] of [headers,...rows].entries()){
++   const tr=t.insertRow();
++   for(const v of row){
++     const cell=document.createElement(i?"td":"th"); cell.textContent=v;tr.append(cell);
++   }
++ }
++ const left=box.scrollLeft,top=box.scrollTop;box.replaceChildren(t);box.scrollLeft=left;box.scrollTop=top;
++}
++function plot(id,points,max){
++ const canvas=$("pf-"+id),ctx=canvas.getContext("2d");
++ canvas.width=canvas.clientWidth*devicePixelRatio;canvas.height=90*devicePixelRatio;
++ ctx.strokeStyle=getComputedStyle(canvas).getPropertyValue("--brand").trim();ctx.lineWidth=2*devicePixelRatio;
++ ctx.beginPath();let start=true;
++ points.forEach((v,i)=>{
++   if(!Number.isFinite(v)){start=true;return}
++   const x=i*canvas.width/Math.max(1,points.length-1),y=3+(canvas.height-6)*(1-Math.min(1,v/max));
++   if(start)ctx.moveTo(x,y);else ctx.lineTo(x,y);start=false;
++ });ctx.stroke();
++}
++export function createPerformance({state,values,apply}){
++ let data,visible=false,index=0,pending=false,patch,actionError="";
++ const buttons=[...$("pf-nav").children],panes=document.querySelectorAll(".pf-pane");
++ buttons.forEach((b,i)=>b.onclick=()=>{
++   index=i;buttons.forEach((v,k)=>v.setAttribute("aria-pressed",String(k===i)));
++   panes.forEach((v,k)=>v.hidden=k!==i);render();
++ });
++ function render(){
++   if(!visible||!data)return;
++   const s=state(),m=s.metrics||{},active=s.running?.settings||{},v=values();
++   const {ram,series,job,rows}=data, last=rows.at(-1)||{},hw=series.at(-1)||{};
++   const ctx=s.props?.default_generation_settings?.n_ctx||active.context;
++   const busy=m.requests_processing||m.requests_deferred;
++   const history=job.history.slice().reverse();
++   const synthetic=new Set([...history.filter(h=>h.model===s.model_name).flatMap(h=>h.rows),...(job.rows||[])].map(x=>x.prompt+"/"+x.generated));
++   const isTest=x=>synthetic.has(x.prompt_tokens+"/"+x.generated_tokens);
++   const usage=rows.filter(x=>!isTest(x));
++   const real=usage.at(-1)||{};
++   const currentBudget=active.cache_ram_off?"off":active.cache_ram_gib?String(active.cache_ram_gib*2**30):"auto";
++   const unsafe=(job.failures||[]).some(f=>f.model===s.model_name&&f.mode===active.speculative&&f.context===ctx&&f.cache===currentBudget&&f.vision===!!active.mmproj);
++   put("info",[data.state,s.model_name, data.pid?fmt(ctx," token"):"",active.speculative,job.active?job.stage:""].filter(Boolean).join("  ·  "));
++   $("pf-export").disabled=false;
++   if(index===0){
++    const cards=[["Prefill · tok/s",fmt(m.live_prefill_tps||last.prefill_tps||m.prefill_tps)],["Generazione · tok/s",fmt(m.live_generation_tps||last.decode_tps||m.generation_tps)],["Ultimo TTFT",fmt(last.ttft_ms/1000," s")],["Prefisso riusato",fmt(last.reuse,"%")]];
++    $("pf-cards").replaceChildren(...cards.map(([label,value])=>{
++      const a=document.createElement("article"),b=document.createElement("strong");a.textContent=label;b.textContent=value;a.append(b);return a;
++    }));
++    const points=series.filter(p=>p.pid===data.pid&&Date.now()/1000-p.at<185);
++    put("gpu","GPU Gufo · "+fmt(hw.gpu,"%"));put("ram","RAM disponibile · "+fmt(ram.avail," GiB"));
++    plot("g",points.map(p=>p.gpu),100);plot("r",points.map(p=>p.avail),ram.total);
++    put("scale","Scala 0–"+fmt(ram.total," GiB")+" · "+points.length+" campioni");
++    put("sys",`CPU ${fmt(hw.cpu,"%")}   ·   GPU dedicata ${fmt(hw.dedicated," GiB")}   ·   condivisa ${fmt(hw.shared," GiB")}
++Disco ↓ ${fmt(hw.read," MiB/s")} ↑ ${fmt(hw.write," MiB/s")}   ·   pagine lette/s ${fmt(hw.pages)}
++Richieste attive ${fmt(m.requests_processing)}   ·   in coda ${fmt(m.requests_deferred)}   ·   accettazione draft ${fmt(last.acceptance_pct,"%")}
++Cache in uso ${fmt(last.cache_global_ledger_bytes/2**30," GiB")}   ·   hit n-gram ${fmt(last.ngram_cache_hits)}   ·   letture n-gram ${fmt(last.ngram_disk_reads)}`);
++    put("sensors",data.sensors.map(x=>x.Name+" "+fmt(x.Value,x.SensorType==="Power"?" W":" °C")).join("  ·  ")||"Temperatura e potenza non disponibili dai sensori locali.");
++    table("live",["Ora","Tipo","Prompt","Riuso","Coda ms","TTFT ms","Prefill t/s","Decode t/s","Output"],rows.slice().reverse().map(x=>[x.at,isTest(x)?"Test":"API",fmt(x.prompt_tokens),fmt(x.reuse,"%"),fmt(x.queue_ms),fmt(x.ttft_ms),fmt(x.prefill_tps),fmt(x.decode_tps),fmt(x.generated_tokens)]));
++   }else if(index===1){
++    const blocked=data.state!=="ready"?"Avvia il modello.":busy?"Server occupato.":+$("pf-size").value>ctx?"Finestra superiore al contesto attivo.":"";
++    $("pf-run").disabled=!!blocked||job.active;$("pf-stop").disabled=!job.active;
++    put("progress",job.active?job.stage+" · "+fmt(job.target/1024,"K")+" · "+Math.floor(Date.now()/1000-job.since)+" s":job.error||blocked||(unsafe?"Attenzione, questo profilo ha già perso il contesto GPU. Controlla Diagnostics prima di riprovare.":job.stage));
++    table("result",["Fase","Prompt","Riuso","TTFT ms","Prefill t/s","Decode t/s","RAM libera"],(job.rows||history[0]?.rows||[]).map(x=>[x.phase,fmt(x.prompt),fmt(x.reuse,"%"),fmt(x.ttft),fmt(x.prefill),fmt(x.decode),fmt(x.available," GiB")]));
++    const recent=history[0];
++    const previous=recent&&history.find(h=>h.model===recent.model&&h.target===recent.target&&h.context===recent.context&&h.mode===recent.mode&&h.vision===recent.vision&&h.cache!==recent.cache);
++    if($("pf-comparison")) put("comparison",previous?"Ultimo confronto a "+recent.target/1024+"K · TTFT con riuso: "+cache(previous.cache)+" → "+fmt(previous.rows[1].ttft," ms")+"   /   "+cache(recent.cache)+" → "+fmt(recent.rows[1].ttft," ms"):"");
++    table("history",["Data locale","Prova","Cache","TTFT iniziale","TTFT riuso","Riuso","Prompt","Contesto","Spec.","Modello"],history.map(h=>[h.at.replace("T"," "),h.target/1024+"K",cache(h.cache),fmt(h.rows[0].ttft," ms"),fmt(h.rows[1].ttft," ms"),fmt(h.rows[1].reuse,"%"),fmt(h.rows[0].prompt),fmt(h.context),h.mode,h.model]));
++   }else if(index===2){
++    const model=v.served_model_name,peak=+$("pf-peak").value||(model===s.model_name?Math.max(0,...usage.map(x=>x.prompt_tokens)):0);
++    const context=[131072,196608,262144].find(n=>n>=peak+8192)||262144;
++    const excluded=(job.failures||[]).filter(f=>f.model===model&&f.mode===v.speculative&&f.context===context&&f.vision===!!v.mmproj);
++    const runs=history.filter(h=>!excluded.some(f=>f.cache===h.cache)&&h.model===model&&h.mode===v.speculative&&h.vision===!!v.mmproj&&h.context===context&&h.target>=Math.min(peak,262144)&&h.target>=102400&&h.rows[1].available>=3&&["auto",String(8*2**30)].includes(h.cache));
++    const target=Math.min(...runs.map(h=>h.target));
++    const comparable=runs.filter(h=>h.target===target);
++    // Compare median repeat latency for each RAM budget, avoiding one unusually fast sample.
++    const scores=[...new Set(comparable.map(h=>h.cache))].map(cache=>{
++      const times=comparable.filter(h=>h.cache===cache).map(h=>h.rows[1].ttft).sort((a,b)=>a-b);
++      return {cache,ttft:(times[Math.floor(times.length/2)]+times[Math.floor((times.length-1)/2)])/2,count:times.length};
++    }).sort((a,b)=>a.ttft-b.ttft);
++    const best=scores[0];
++    const automatic=scores.find(x=>x.cache==="auto");
++    const faster=automatic&&best&&best.ttft<automatic.ttft*0.9;
++    const valid=!excluded.some(f=>f.cache==="auto")&&peak>0&&v.model_family==="qwen4_35b_a3b"&&peak<262144;
++    const size=faster&&best.cache!=="auto"&&(ram.avail>=4||active.cache_ram_gib===8)?8:0;
++    patch={context,sessions:1,cache_ram_off:false,cache_ram_gib:size};
++    put("plan",model+" · "+(valid?fmt(peak," token")+" → "+fmt(context," di contesto")+". Margine "+fmt(context-peak," token."):excluded.some(f=>f.cache==="auto")?"Profilo escluso per errore GPU. Prova un contesto più piccolo.":"Seleziona un carico per Qwen4 35B entro 256K. Il picco usa solo le richieste API recenti riconosciute."));
++    table("diff",["Parametro","Attuale","Proposta"],valid?[["Contesto",fmt(v.context),fmt(context)],["Sessioni",v.sessions,1],["Cache RAM",v.cache_ram_off?"Off":v.cache_ram_gib?v.cache_ram_gib+" GiB":"Auto",size?size+" GiB":"Auto"]]:[]);
++    put("basis",(excluded.length?"Errore GPU registrato con cache "+[...new Set(excluded.map(x=>cache(x.cache)))].join(", ")+". Consulta Diagnostics. ":"")+(valid?(best?"TTFT mediano di riuso a "+target/1024+"K con almeno 3 GiB residui: "+scores.map(x=>cache(x.cache)+" → "+fmt(x.ttft," ms")+" ("+x.count+" test)").join(" · ")+(ram.avail<4&&active.cache_ram_gib!==8?" · RAM ridotta, preferisco Auto.":""):"Stima prudente con cache automatica. Mancano misure comparabili con sufficiente RAM residua."):""));
++    $("pf-apply").disabled=!valid||job.active||!Object.keys(patch).some(k=>v[k]!==patch[k]);
++   }else{
++    const list=$("pf-check");list.replaceChildren();
++    function check(warn,msg,ok){const li=document.createElement("li");li.textContent=warn?msg:ok;if(warn)li.className="warning";list.append(li)}
++    check(ram.avail<3,"Poca RAM disponibile. Chiudi le applicazioni inutilizzate prima di un test lungo.","RAM disponibile "+fmt(ram.avail," GiB")+" · disco libero "+fmt(data.disk," GiB"));
++    check(data.state!=="ready","Server "+data.state,"Server pronto · PID "+data.pid);
++    if(data.state==="ready"){
++      if(unsafe)check(true,"Il profilo attivo ha già registrato un errore GPU durante una prova. Riduci il contesto o cambia cache e riavvia.");
++      if(data.vision_state)check(false,"","Ultimo evento Vision · "+data.vision_state);
++      if(data.lookup){
++        const x=data.lookup;
++        const reason=({disabled:"Riuso disabilitato",hit:"Prefisso recuperato",no_compatible_boundary:"Manca un checkpoint compatibile",cold_or_prefix_changed:"Cache vuota o inizio del prompt cambiato"})[x.lookup_reason]||x.lookup_reason;
++        check(false,"",reason+" · "+fmt(+x.selected_tokens)+" token recuperati · "+fmt(+x.unretained_tokens)+" token comuni da ricalcolare");
++      }
++      check(active.cache_ram_off,"Cache disattivata. Abilitala in Auto Tune.","Cache RAM · "+(active.cache_ram_gib?active.cache_ram_gib+" GiB":"Auto"));
++      check(false,"","Cache concessa "+fmt(data.grant," GiB")+" · memoria per sessione "+fmt(data.session," GiB"));
++      check(data.refused>0,data.refused+" salvataggi cache rifiutati nei log recenti. Confronta il TTFT di riuso in Benchmark.","Nessun rifiuto della cache nei log recenti.");
++      check(real.prompt_tokens>ctx*.95,"Ultimo prompt API oltre il 95% della finestra. Compatta la cronologia in OpenCode.","Contesto "+fmt(ctx)+" · ultimo prompt API "+fmt(real.prompt_tokens));
++      check(real.prompt_tokens>=100000&&real.reuse<80,"Riuso sotto l’80%. Controlla se cambia il prefisso o se manca spazio per la cache.","Riuso ultimo prompt API · "+fmt(real.reuse,"%"));
++      check(!!m.requests_deferred,"Richieste in coda. Rimanda il benchmark.","Nessuna richiesta in coda.");
++    }
++    const failures=(job.failures||[]).slice(-5).reverse().map(f=>f.at.replace("T"," ")+" · "+f.model+" · "+f.target/1024+"K · cache "+cache(f.cache)+" · "+f.error);
++    put("log",[...data.errors,...failures].join("\n")||"Nessun errore nei log recenti.");
++   }
++ }
++ async function refresh(){
++   if(!visible||pending||document.hidden)return;
++   pending=true;
++   try{data=await api("performance");render();put("error",actionError)}catch(e){put("error",e.message)}finally{pending=false}
++ }
++ async function action(path,body){
++   actionError="";try{await api("performance/"+path,body);await refresh()}catch(e){actionError=e.message;put("error",e.message)}
++ }
++ $("pf-run").onclick=()=>action("test",{target:+$("pf-size").value});
++ $("pf-stop").onclick=()=>action("cancel",{});
++ $("pf-size").onchange=$("pf-peak").onchange=render;
++ $("pf-apply").onclick=()=>apply(patch);
++ $("pf-export").onclick=()=>{
++   const a=document.createElement("a"),{errors,...safe}=data;
++   const {error,...summary}=safe.job;safe.job=summary;
++   a.href=URL.createObjectURL(new Blob([JSON.stringify(safe,null,2)],{type:"application/json"}));
++   a.download="gufo-performance.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
++ };
++ setInterval(refresh,2000);
++ return {show(on){visible=on;if(on)refresh()}};
++}
++
+diff --git a/tools/gui/static/style.css b/tools/gui/static/style.css
+index 966704a..6bbe296 100644
+--- a/tools/gui/static/style.css
++++ b/tools/gui/static/style.css
+@@ -327,3 +327,9 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
+   .brand img { width: 38px; height: 38px; }
+   .brand { gap: 8px; }
+ }
++
++.runtime-heading { flex-wrap: wrap; gap: 8px; }
++.runtime-heading #status { margin-right: auto; }
++#terminate-server { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; font-size: 12px; }
++#terminate-server:not(:disabled) { border-color: currentColor; }
++#terminate-server:hover:not(:disabled) { background: color-mix(in srgb, var(--stop) 10%, var(--surface)); }
+diff --git a/tools/gui/templates/index.html b/tools/gui/templates/index.html
+index f62d363..e7baed1 100644
+--- a/tools/gui/templates/index.html
++++ b/tools/gui/templates/index.html
+@@ -8,8 +8,10 @@
+   <meta name="gufo-request-limits" content='{{ request_limits|tojson }}'>
+   <title data-i18n="Gufo · Local launcher">Gufo · Local launcher</title>
+   <link rel="icon" href="/logo.jpg">
+-  <link rel="stylesheet" href="/static/style.css">
+-  <script src="/static/app.js" type="module"></script>
++  <link rel="stylesheet" href="/static/style.css?v=evo2">
++  <link rel="stylesheet" href="/static/performance.css">
++  <script src="/static/evo-idle.js" type="module"></script>
++  <script src="/static/app.js?v=evo2" type="module"></script>
+ </head>
+ <body>
+   <header class="topbar">
+@@ -17,6 +19,7 @@
+       <a class="brand" href="/"><img src="/logo.jpg" alt="Gufo owl" data-i18n-alt="Gufo owl"><span>gufo <small data-i18n="LOCAL LAUNCHER">LOCAL LAUNCHER</small></span></a>
+       <nav class="view-nav" aria-label="Primary views" data-i18n-aria-label="Primary views">
+         <button type="button" id="nav-launcher" class="nav-tab active" aria-current="page" data-i18n="Launcher">Launcher</button>
++        <button type="button" id="nav-performance" class="nav-tab">Performance</button>
+         <button type="button" id="nav-setup" class="nav-tab" data-i18n="Setup">Setup</button>
+       </nav>
+     </div>
+@@ -27,7 +30,7 @@
+         <svg class="moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.3 15.6A8.9 8.9 0 0 1 8.4 3.7a8.9 8.9 0 1 0 11.9 11.9Z"/></svg>
+         <svg class="sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.4"/><path d="M11 1.3a1 1 0 0 1 2 0v2.2a1 1 0 0 1-2 0Zm0 17a1 1 0 0 1 2 0v2.2a1 1 0 0 1-2 0ZM2.3 11a1 1 0 0 1 2.2 0v.1a1 1 0 0 1-2.2 0Zm17.2 0a1 1 0 0 1 2.2 0v.1a1 1 0 0 1-2.2 0ZM4.9 3.5a1 1 0 0 1 1.4 1.4l-1.5 1.5a1 1 0 0 1-1.4-1.4Zm13.3 13.3a1 1 0 0 1 1.4 1.4l-1.5 1.5a1 1 0 0 1-1.4-1.4ZM20.5 3.5a1 1 0 0 1 0 1.4l-1.5 1.5a1 1 0 1 1-1.4-1.4l1.5-1.5a1 1 0 0 1 1.4 0ZM7.2 16.8a1 1 0 0 1 0 1.4l-1.5 1.5a1 1 0 0 1-1.4-1.4l1.5-1.5a1 1 0 0 1 1.4 0Z"/></svg>
+       </button>
+-      <button type="button" id="exit-button" class="quiet" data-i18n="Exit launcher">Exit launcher</button>
++      <button type="button" id="exit-button" class="quiet" title="Arresta Gufo e chiudi il launcher">Chiudi server e GUI</button>
+     </div>
+   </header>
+   <main>
+@@ -81,6 +84,13 @@
+             <div class="path-row"><input id="mmproj" name="mmproj" type="text" spellcheck="false" aria-describedby="mmproj-hint"><button type="button" data-browse="mmproj" data-kind="gguf" aria-label="Choose vision projector" data-i18n="Choose" data-i18n-aria-label="Choose vision projector">Choose</button></div>
+             <p id="mmproj-filename" class="selected-file"></p>
+             <p id="mmproj-hint" class="hint"></p>
++            <div class="divider"></div>
++            <label for="evo-idle">EVO 2 · Inattività Vision (secondi)</label>
++            <div class="path-row">
++              <input id="evo-idle" type="number" min="5" max="3600" step="1" value="60" disabled aria-describedby="evo-idle-note">
++              <button type="button" id="evo-idle-save" disabled>Salva timeout</button>
++            </div>
++            <p class="hint" id="evo-idle-note" role="status">Da 5 a 3600 secondi. Attivo dal prossimo avvio del modello. In caso di pressione sulla RAM, Vision può scaricarsi prima.</p>
+           </div>
+           <div class="divider"></div>
+           <label for="executable" data-i18n="Gufo executable">Gufo executable</label>
+@@ -170,7 +180,9 @@
+       </section>
+     </form>
+     <section class="card runtime" aria-labelledby="runtime-heading">
+-      <div class="runtime-heading"><h2 id="runtime-heading" data-i18n="Server">Server</h2><span id="status" class="status stopped" role="status" data-i18n="Stopped">Stopped</span></div>
++      <div class="runtime-heading"><h2 id="runtime-heading" data-i18n="Server">Server</h2><span id="status" class="status stopped" role="status" data-i18n="Stopped">Stopped</span>
++        <button type="button" class="stop" id="terminate-server" title="Ferma il modello e libera la memoria, lasciando aperta la GUI" disabled><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2" fill="currentColor"/></svg>Termina server</button>
++      </div>
+       <p id="running-preset" class="hint"></p>
+       <div class="connection"><span data-i18n="API base URL">API base URL</span><code id="api-url">http://127.0.0.1:8080/v1</code><button type="button" id="copy-url" class="quiet" data-i18n="Copy">Copy</button><span id="active-model"></span></div>
+       <div class="connection"><span id="vision-chip" class="status" data-i18n="Vision: —">Vision: —</span></div>
+@@ -206,6 +218,7 @@
+       <details><summary><span class="i18n-text" data-i18n="Command preview">Command preview</span> <span data-i18n="Next launch">Next launch</span></summary><pre id="command">Choose a model to get started.</pre></details>
+     </section>
+     </div>
++    {% include "performance.html" %}
+     {% include "setup-view.html" %}
+     <footer><span data-i18n="Gufo · Made for Strix Halo">Gufo · Made for Strix Halo</span><span id="settings-location"></span></footer>
+   </main>
+diff --git a/tools/gui/templates/performance.html b/tools/gui/templates/performance.html
+new file mode 100644
+index 0000000..905bb3f
+--- /dev/null
++++ b/tools/gui/templates/performance.html
+@@ -0,0 +1,33 @@
++<section id="performance-view" hidden>
++  <div class="pf-line"><h1>Performance &amp; Optimization</h1><button id="pf-export" disabled>Esporta misure JSON</button></div>
++  <p id="pf-info">Connessione…</p>
++  <div class="pf-line" id="pf-nav" role="group" aria-label="Strumenti">
++    <button aria-pressed="true">Monitor</button><button>Benchmark</button><button>Auto Tune</button><button>Diagnostics</button>
++  </div>
++  <p id="pf-error" role="alert"></p>
++  <section class="pf-pane">
++    <div class="pf-grid" id="pf-cards"></div>
++    <div class="pf-grid">
++      <article><h3 id="pf-gpu">GPU Gufo</h3><canvas id="pf-g" height="90"></canvas><small>Motore più attivo del processo · scala 0–100%</small></article>
++      <article><h3 id="pf-ram">RAM disponibile</h3><canvas id="pf-r" height="90"></canvas><small id="pf-scale"></small></article>
++    </div>
++    <article><h3>Risorse di sistema</h3><p id="pf-sys"></p><p id="pf-sensors"></p><small>Memoria unificata · i valori GPU e RAM possono sovrapporsi. Campionamento ogni 2 s.</small></article>
++    <article><h3>Ultime richieste completate</h3><div id="pf-live"></div></article>
++  </section>
++  <section class="pf-pane" hidden>
++    <article><h3>Confronto con prefisso condiviso</h3><p>Due richieste sintetiche con finale diverso. Il test impegna la GPU e può sostituire la cache delle chat. Usa fino a 96 token di risposta senza thinking solo durante la prova. A finestra piena riserva 1.024 token di margine.</p>
++    <div class="pf-line"><label for="pf-size">Finestra di prova</label><select id="pf-size"><option value="4096">4K · rapido</option><option value="102400" selected>100K</option><option value="131072">128K</option><option value="196608">192K</option><option value="262144">256K</option></select>
++    <button class="primary" id="pf-run" disabled>Avvia test</button><button id="pf-stop" disabled>Annulla</button></div>
++    <p id="pf-progress" role="status"></p><div id="pf-result"></div></article>
++    <article><h3>Storico locale</h3><small>Ultimi 60 test · tempi al primo token (TTFT) e velocità in token/s. La generazione di numeri ripetuti può sovrastimare le prestazioni in chat.</small><p id="pf-comparison"></p><div id="pf-history"></div></article>
++  </section>
++  <section class="pf-pane" hidden>
++    <article><h3>Dimensiona il contesto per il preset in modifica</h3>
++    <p>Indica la lunghezza prevista del prompt, inclusa la cronologia. Il calcolo lascia 8.192 token di spazio quando possibile. La finestra massima comprende anche ragionamento e risposta.</p>
++    <div class="pf-line"><label for="pf-peak">Prompt previsto</label><select id="pf-peak"><option value="0">Picco recente</option><option value="102400">100K</option><option value="131072">128K</option><option value="166000">166K</option><option value="196608">192K</option><option value="253952">248K · finestra 256K</option></select></div>
++    <p id="pf-plan"></p><div id="pf-diff"></div><p id="pf-basis"></p>
++    <button class="primary" id="pf-apply" disabled>Applica al Launcher</button>
++    <p>Salva il preset e riavvia il modello dal Launcher per attivare le modifiche. Restano invariati modello, Vision, decodifica speculativa, output e thinking.</p></article>
++  </section>
++  <section class="pf-pane" hidden><article><h3>Verifiche della sessione</h3><ul id="pf-check"></ul></article><article><h3>Errori recenti del server</h3><p id="pf-log"></p></article></section>
++</section>

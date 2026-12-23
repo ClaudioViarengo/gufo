@@ -432,6 +432,19 @@ public:
           memory->free_bytes > deferred ? memory->free_bytes - deferred : 0;
       gufo::hip::LogStateCapacity(*memory, *capacity, session_bytes, deferred);
     }
+    // A long GGUF prompt needs room for the last aligned continuation.
+    // Use only part of the slack above Auto, keeping space for image uploads.
+    const auto ceiling = HostSnapshotCeilingBytes();
+    auto retained = HostSnapshotBudgetBytes();
+    if (max_context_ >= 196608 && ceiling > retained) {
+      // Allow one additional aligned tail buffer only with UMA headroom.
+      const std::size_t cap = ceiling >= (std::size_t{8} << 30)
+                                  ? (std::size_t{25} << 28)
+                                  : (std::size_t{6} << 30);
+      constexpr std::size_t reserve = std::size_t{1} << 30;
+      if (ceiling - retained > reserve)
+        retained = std::min(cap, ceiling - reserve);
+    }
     // Admission charges complete snapshot payloads. Flash-Next can retain
     // mutable state and protected K/V rows in private device storage.
     return {
@@ -441,8 +454,8 @@ public:
         // SessionBytes includes the slot's fixed LoRA scratch. Only shared
         // deferred buffers need a separate reservation from capacity.
         .temporary_scratch_bytes = 0,
-        .retained_snapshot_capacity_bytes = HostSnapshotBudgetBytes(),
-        .retained_snapshot_ceiling_bytes = HostSnapshotCeilingBytes(),
+        .retained_snapshot_capacity_bytes = retained,
+        .retained_snapshot_ceiling_bytes = ceiling,
         .requires_device_runtime_lock = true,
         .demand_mapped_state_bytes =
             model_->DemandMappedBytes(mode, max_context_),
@@ -1178,7 +1191,9 @@ std::shared_ptr<ext::TextModelRunner> CreateRunner(
     return nullptr;
   }
   try {
-    models::qwen::vision::PrepareForServing(model->VisionEncoder());
+    // Keep sidecar validation and identity, never pin the projector for text.
+    if (const auto& encoder = model->VisionEncoder())
+      (void)encoder->identity();
   } catch (const std::exception& e) {
     if (error)
       *error = e.what();

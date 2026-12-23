@@ -762,6 +762,30 @@ __global__ void ExpertCountsKernel(const std::int32_t* ids,
   }
 }
 
+// Reduce global atomic contention during wide expert routing. Each block
+// reads a contiguous tile, then flushes only non-empty LDS bins.
+__global__ void CountsTiled(const std::int32_t* ids, std::uint32_t* counts,
+                            std::size_t slots, std::uint32_t experts) {
+  __shared__ std::uint32_t bins[512];
+  for (auto e = threadIdx.x; e < experts; e += blockDim.x)
+    bins[e] = 0;
+  __syncthreads();
+  constexpr unsigned rows = 8;
+  const auto offset = std::size_t{blockIdx.x} * blockDim.x * rows;
+  for (unsigned j = 0; j < rows; ++j) {
+    const auto i = offset + j * blockDim.x + threadIdx.x;
+    if (i < slots) {
+      auto id = static_cast<std::uint32_t>(ids[i]);
+      if (id < experts)
+        atomicAdd(bins + id, 1u);
+    }
+  }
+  __syncthreads();
+  for (auto e = threadIdx.x; e < experts; e += blockDim.x)
+    if (bins[e])
+      atomicAdd(counts + e, bins[e]);
+}
+
 /// ExpertCountsKernel for a narrow pass in one block, the zeroing included:
 /// a histogram in LDS, then every expert's count written whole.
 __global__ void ExpertCountsSmallKernel(const std::int32_t* ids,
@@ -1037,6 +1061,12 @@ void ExpertCounts(const std::int32_t* ids, std::uint32_t* counts,
     return;
   }
   (void)hipMemsetAsync(counts, 0, n_experts * sizeof(std::uint32_t), stream);
+  if (n_experts <= 512 && slots >= 8192) {
+    hipLaunchKernelGGL(CountsTiled, dim3(Blocks((slots + 7) / 8)),
+                       dim3(kThreads), 0, stream, ids, counts, slots,
+                       n_experts);
+    return;
+  }
   hipLaunchKernelGGL(ExpertCountsKernel, dim3(Blocks(slots)), dim3(kThreads), 0,
                      stream, ids, counts, slots);
 }

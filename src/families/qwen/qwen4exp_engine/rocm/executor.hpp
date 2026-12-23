@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <gufo/ext/experimental/device_lora.hpp>
 #include <gufo/ext/experimental/host_allocations.hpp>
 #include <gufo/ext/experimental/state_memory.hpp>
@@ -1728,6 +1729,7 @@ private:
     std::vector<float> rows;
   };
   mutable PlePrefetch prefetch_;
+  mutable std::future<bool> ple_copy_;
   mutable std::span<const std::int32_t> prefetch_next_;
   // Pinned host staging the launched (or captured) work reads and writes.
   Session::Control* control_host_{nullptr};

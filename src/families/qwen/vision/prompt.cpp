@@ -429,6 +429,32 @@ Prompt Prepare(const tokenization::QwenTokenizer& tokenizer,
   prompt.stable_prefix_tokens = prompt.tokens.size() - suffix.size();
   prompt.shared_prefix_tokens =
       LeadingSystemTokens(tokenizer, prompt.tokens, tok_options);
+  // An agent may append a user turn after a tool result. Use only a
+  // real message delimiter in the rendered token stream. Never recycle
+  // state across different image identities or different token prefixes.
+  if (prompt.images.empty() && prompt.tokens.size() >= 2048 &&
+      prompt.tokens.size() <= 196608 && !messages.empty()) {
+    const bool user_tail =
+        messages.back().role == tokenization::ChatRole::kUser;
+    const auto tail = user_tail ? 1u : 0u;
+    if (messages.size() > tail && messages[messages.size() - 1 - tail].role ==
+                                      tokenization::ChatRole::kTool) {
+      if (auto end = tokenizer.FindSpecialToken(tokenization::kImEnd)) {
+        auto skip = tail;
+        for (auto i = prompt.tokens.size(); i > 0; --i) {
+          if (prompt.tokens[i - 1] != *end)
+            continue;
+          if (skip) {
+            --skip;
+            continue;
+          }
+          if (i > prompt.shared_prefix_tokens && i < prompt.tokens.size())
+            prompt.shared_prefix_tokens = i;
+          break;
+        }
+      }
+    }
+  }
   prompt.rope.Validate(max_context);
   if (!prompt.images.empty()) {
     const auto digest = identity.Finish();

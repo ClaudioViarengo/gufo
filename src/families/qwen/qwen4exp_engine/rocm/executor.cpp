@@ -589,6 +589,8 @@ void Session::Reset(bool reuse_scratch) {
 }
 
 Executor::~Executor() {
+  if (ple_copy_.valid())
+    ple_copy_.wait();
   // Readers write pinned staging memory; drain them before freeing it,
   // including when a forward failed before reaching PLE.
   if (ple_pending_ || prefetch_.pending) {
@@ -1325,8 +1327,7 @@ bool Executor::AcquireWidePasses(std::size_t rows) const {
   // sessions, and leave the host its free floor. Mapping may reclaim clean
   // page cache: 55-91 ms for the 4.6 GiB set with no compaction stalls,
   // while only prefills run. The RAM cache's pages are pinned and stay.
-  const std::size_t bytes =
-      scratch_arena_->transient_bytes(set) + kWidePassSpare;
+
   // Count the last wide set's pages as free only once they are.
   scratch_arena_->FinishRelease();
   std::size_t free_bytes = 0;
@@ -1335,10 +1336,20 @@ bool Executor::AcquireWidePasses(std::size_t rows) const {
     (void)hipGetLastError();
     return false;
   }
-  if (free_bytes < bytes ||
-      gufo::mem::HostAvailableBytes() < gufo::mem::HostFreeFloorBytes() + bytes)
+  // gfx1151 uses unified memory. Fall back through the compiled scratch
+  // widths before going all the way down to the narrow pass. Callers split
+  // the input on pass_rows(), including compression alignment and tails.
+  const auto available = gufo::mem::HostAvailableBytes();
+  const auto floor = gufo::mem::HostFreeFloorBytes();
+  if (available <= floor)
     return false;
-  return scratch_arena_->MapTransient(nullptr, set);
+  for (std::size_t candidate = set + 1; candidate != 0; --candidate) {
+    const auto bytes =
+        scratch_arena_->transient_bytes(candidate - 1) + kWidePassSpare;
+    if (free_bytes >= bytes && available - floor >= bytes)
+      return scratch_arena_->MapTransient(nullptr, candidate - 1);
+  }
+  return false;
 }
 
 void Executor::ReleaseWidePasses() const {

@@ -6,23 +6,28 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <charconv>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
 
+#include "src/families/qwen/kernels/ops/gemm.hpp"
+#include "src/families/qwen/vision/encoder.hpp"
+#include "src/formats/gguf/cpp/gguf_reader.hpp"
 #include "src/platform/crypto/sha256.hpp"
 #include "src/platform/os/prefault.hpp"
-#include "src/formats/gguf/cpp/gguf_reader.hpp"
 #include "src/runtime/hip/host_allocations.hpp"
 #include "src/runtime/hip/managed_alloc.hpp"
 #include "src/runtime/logging/logging.hpp"
-#include "src/families/qwen/kernels/ops/gemm.hpp"
-#include "src/families/qwen/vision/encoder.hpp"
+#include "src/runtime/mem/ledger.hpp"
 
 namespace gufo::models::qwen::vision {
 namespace {
@@ -405,6 +410,77 @@ struct Encoder::Impl {
   hipblasHandle_t blas{nullptr};
   std::unique_ptr<gufo::hip::HipblasLtGemm> lt;
   bool uploaded{false};
+  // Embeddings own their storage. Only the encoder stream uses these weights.
+  std::mutex gate;
+  std::condition_variable wake;
+  std::thread reaper;
+  static int IdleSeconds() noexcept {
+    const char* text = std::getenv("GUFO_EVO_VISION_IDLE_SECONDS");
+    if (!text)
+      return 60;
+    const auto* end = text + std::strlen(text);
+    int seconds = 0;
+    const auto result = std::from_chars(text, end, seconds);
+    return result.ec == std::errc{} && result.ptr == end && seconds >= 5 &&
+                   seconds <= 3600
+               ? seconds
+               : 60;
+  }
+  const int timeout = IdleSeconds();
+  bool closing = false;
+  std::chrono::steady_clock::time_point last_use{};
+  void Release() noexcept {
+    if (stream != nullptr)
+      (void)hipStreamSynchronize(stream);
+    lt.reset();
+    weights.clear();
+    if (blas != nullptr) {
+      (void)hipblasDestroy(blas);
+      blas = nullptr;
+    }
+    if (stream != nullptr) {
+      (void)hipStreamDestroy(stream);
+      stream = nullptr;
+    }
+    uploaded = false;
+    resident_bytes.store(0);
+  }
+  void Touch() {
+    last_use = std::chrono::steady_clock::now();
+    if (!reaper.joinable()) {
+      int device = 0;
+      Check(hipGetDevice(&device));
+      reaper = std::thread([this, device] {
+        if (hipSetDevice(device) != hipSuccess)
+          return;
+        std::unique_lock lock(gate);
+        while (!closing) {
+          wake.wait(lock, [this] { return closing || uploaded; });
+          if (closing)
+            break;
+          if (wake.wait_for(lock, std::chrono::seconds(2),
+                            [this] { return closing; }))
+            break;
+          if (!uploaded)
+            continue;
+          const auto available = gufo::mem::HostAvailableBytes();
+          const bool pressure =
+              available != 0 && available < (std::size_t{9} << 29);
+          if (!pressure && std::chrono::steady_clock::now() - last_use <
+                               std::chrono::seconds(timeout))
+            continue;
+          Release();
+          try {
+            server::Logger::Info(
+                "loader", pressure ? "event=vision_released reason=pressure"
+                                   : "event=vision_released reason=idle");
+          } catch (...) {
+          }
+        }
+      });
+    }
+    wake.notify_one();
+  }
 
   Impl(const std::filesystem::path& path, std::uint32_t width)
       : output_width(width) {
@@ -514,6 +590,13 @@ struct Encoder::Impl {
   }
 
   ~Impl() {
+    {
+      std::lock_guard lock(gate);
+      closing = true;
+    }
+    wake.notify_one();
+    if (reaper.joinable())
+      reaper.join();
     if (stream != nullptr)
       (void)hipStreamSynchronize(stream);
     lt.reset();
@@ -621,7 +704,7 @@ const std::string& Encoder::identity() const {
       hash.Update(std::span(static_cast<const std::uint8_t*>(region.data),
                             region.size));
     }
-    if (impl_->resident_bytes.load() != 0) {
+    {
       for (const auto& region : impl_->reader->GetMappedRegions()) {
         platform::ReleaseMappedPages(region.data, region.size);
       }
@@ -634,6 +717,7 @@ std::size_t Encoder::ResidentBytes() const noexcept {
   return impl_->resident_bytes.load();
 }
 void Encoder::Upload() {
+  std::lock_guard lock(impl_->gate);
   impl_->Upload();
 }
 Encoder::Embedding::~Embedding() {
@@ -655,7 +739,22 @@ std::shared_ptr<const Encoder::Embedding> Encoder::Encode(
       image.pixels.size() != std::size_t{image.width} * image.height * 3) {
     throw std::invalid_argument("vision encoder requires a resized RGB32 grid");
   }
-  impl_->Upload();
+  std::lock_guard lock(impl_->gate);
+  check_cancelled();
+  if (!impl_->uploaded) {
+    try {
+      impl_->Upload();
+      impl_->Touch();
+      server::Logger::Info(
+          "loader", "event=vision_loaded resident_bytes=" +
+                        std::to_string(ResidentBytes()) +
+                        " idle_seconds=" + std::to_string(impl_->timeout));
+    } catch (...) {
+      impl_->Release();
+      throw;
+    }
+  }
+  impl_->Touch();
   const auto stream = impl_->stream;
   const unsigned count = (image.width / 16) * (image.height / 16);
   const unsigned merged = count / 4;
@@ -666,7 +765,8 @@ std::shared_ptr<const Encoder::Embedding> Encoder::Encode(
   Allocation normalized(std::size_t{count} * std::max(kFfn, kPatchDim) *
                         sizeof(Bf16));
   Allocation qkv(std::size_t{3} * count * kHidden * sizeof(Bf16));
-  Allocation attention(std::size_t{count} * kHidden * sizeof(Bf16));
+  // QKV is complete before attention runs on this stream. Reuse its input
+  // staging area until the next LayerNorm instead of allocating a new one.
   {
     // The input image can outlive encoding as part of a cached prompt.
     // Do not leave its pageable vector in ROCr's implicit SVM copy cache.
@@ -711,8 +811,8 @@ std::shared_ptr<const Encoder::Embedding> Encoder::Encode(
                         impl_->FloatWeight(prefix + "attn_qkv.bias"), q, k, v,
                         count, image.width / 16);
     FusedAttention<<<dim3((count + 127) / 128, kHeads), 256, 0, stream>>>(
-        q, k, v, attention.As<Bf16>(), count);
-    impl_->Gemm(prefix + "attn_out.weight", attention.As<Bf16>(),
+        q, k, v, normalized.As<Bf16>(), count);
+    impl_->Gemm(prefix + "attn_out.weight", normalized.As<Bf16>(),
                 work.As<float>(), count, kHidden, kHidden);
     BiasResidual<<<(count * kHidden + kThreads - 1) / kThreads, kThreads, 0,
                    stream>>>(hidden.As<float>(), work.As<float>(),
@@ -761,6 +861,7 @@ std::shared_ptr<const Encoder::Embedding> Encoder::Encode(
   check_cancelled();
   observe("embedding", embedding->data_,
           std::size_t{merged} * embedding->width_);
+  impl_->Touch();
   return embedding;
 }
 
@@ -782,13 +883,12 @@ void PrepareForServing(const std::shared_ptr<Encoder>& encoder) {
   (void)hipMemGetInfo(&heap_free, &heap_total);
   using Milliseconds = std::chrono::duration<double, std::milli>;
   server::Logger::Info(
-      "loader",
-      "event=vision_prepared resident_bytes=" +
-          std::to_string(encoder->ResidentBytes()) + " identity_ms=" +
-          std::to_string(Milliseconds(hashed - started).count()) +
-          " upload_ms=" +
-          std::to_string(Milliseconds(uploaded - hashed).count()) +
-          " device_heap_free_bytes=" + std::to_string(heap_free) + " " +
-          server::Logger::MemoryStatus());
+      "loader", "event=vision_prepared resident_bytes=" +
+                    std::to_string(encoder->ResidentBytes()) + " identity_ms=" +
+                    std::to_string(Milliseconds(hashed - started).count()) +
+                    " upload_ms=" +
+                    std::to_string(Milliseconds(uploaded - hashed).count()) +
+                    " device_heap_free_bytes=" + std::to_string(heap_free) +
+                    " " + server::Logger::MemoryStatus());
 }
 }  // namespace gufo::models::qwen::vision

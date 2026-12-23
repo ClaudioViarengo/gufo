@@ -175,17 +175,39 @@ public:
   explicit Dflash2Rate(const Dflash2Costs& costs)
       : costs_(costs), rate_(2.0 / (costs.Draft(1) + costs.Verify(2))) {}
   [[nodiscard]] double rate() const { return rate_; }
+  [[nodiscard]] double VerificationPrice(std::uint32_t context) const {
+    // At low acceptance, price marginal verification rows more strictly.
+    // Keep the calibrated baseline for new sessions and predictable spans.
+    return context < 98304 || samples_ < 12
+               ? rate_
+               : rate_ *
+                     (1.0 + std::clamp((0.55 - acceptance_) * 0.4, 0.0, 0.15));
+  }
   void Observe(std::uint32_t emitted, std::uint32_t verified,
                std::uint32_t context) {
+    if (verified != 0) {
+      const auto accepted = emitted > 0 ? std::min(emitted - 1, verified) : 0u;
+      acceptance_ +=
+          0.10 * (static_cast<double>(accepted) / verified - acceptance_);
+      if (samples_ < 12)
+        ++samples_;
+    }
     const double ms = costs_.Draft(1) +
                       costs_.Verify(1 + static_cast<int>(verified), context);
-    rate_ += kAlpha * (static_cast<double>(emitted) / ms - rate_);
+    // Track runs of rejected drafts faster at long contexts. Use only
+    // verified counts, never request timings, to keep seeded choices stable.
+    const double alpha = context >= 102400 && verified >= 3 && emitted == 1
+                             ? 2 * kAlpha
+                             : kAlpha;
+    rate_ += alpha * (static_cast<double>(emitted) / ms - rate_);
   }
 
 private:
   static constexpr double kAlpha = 0.05;
   Dflash2Costs costs_;
   double rate_;
+  double acceptance_{0.7};
+  unsigned samples_{0};
 };
 
 /// The number of drafts (0 .. n) to verify that maximises E[emitted] - rate x
@@ -222,11 +244,11 @@ private:
     const float* p, int n, const Dflash2Calibration& cal,
     const Dflash2Costs& costs, const Dflash2Rate& rate, std::uint32_t context,
     bool lookahead) {
-  return costs.long_run_rate()
-             ? ChooseDflash2WidthAtRate(p, n, cal, costs, context, rate.rate(),
-                                        lookahead)
-             : ChooseDflash2Width(p, n, cal, costs, context, costs.Draft(1),
-                                  lookahead);
+  return costs.long_run_rate() ? ChooseDflash2WidthAtRate(
+                                     p, n, cal, costs, context,
+                                     rate.VerificationPrice(context), lookahead)
+                               : ChooseDflash2Width(p, n, cal, costs, context,
+                                                    costs.Draft(1), lookahead);
 }
 
 /// Widths of a batched cycle (several sessions in one verification pass):

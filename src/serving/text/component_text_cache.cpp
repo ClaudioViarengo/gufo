@@ -1923,6 +1923,7 @@ struct ComponentTextCache::Lease::Impl {
   std::shared_ptr<const Partition> adapted;
   std::vector<cache::Token> prompt;
   std::size_t cached{}, restored{}, stable{}, capture_boundary{};
+  std::size_t common_tokens{};
   // Restored bytes that took no copy: rows whose pages the slot now shares.
   std::size_t remapped{};
   // The planned grid boundary this lease also persists (0: none).
@@ -2499,7 +2500,7 @@ std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
           impl_->index.Lookup({compatibility, prompt, input, stable, reuse});
       // A miss reports how far a stored prompt agreed, so an empty cache can
       // be told apart from one holding only incompatible boundaries.
-      if (reuse && !found.selected)
+      if (reuse && (!found.selected || prompt.size() >= 32768))
         common =
             impl_->index.CommonPrefixTokens({compatibility, prompt, input});
       if (pin && pin->active) {
@@ -3103,6 +3104,8 @@ std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
     std::size_t nearest = 0;
     for (const auto& candidate : found.candidates)
       nearest = std::max(nearest, static_cast<std::size_t>(candidate.boundary));
+    // A compatible partial hit can still fall short of the edit point.
+    request.common_tokens = std::min(common, prompt.size());
     request.lookup_result = {request.cached      ? ""
                              : !reuse            ? "disabled"
                              : common || nearest ? "no_compatible_boundary"
@@ -3115,6 +3118,16 @@ std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
                                  : request.disk_hit ? "disk"
                                  : request.cached   ? "ram"
                                                     : "none") +
+                     " common_tokens=" + std::to_string(request.common_tokens) +
+                     " unretained_tokens=" +
+                     std::to_string(request.common_tokens > request.cached
+                                        ? request.common_tokens - request.cached
+                                        : 0) +
+                     " lookup_reason=" +
+                     std::string(!reuse           ? "disabled"
+                                 : request.cached ? "hit"
+                                 : common         ? "no_compatible_boundary"
+                                                  : "cold_or_prefix_changed") +
                      " selected_tokens=" + std::to_string(request.cached) +
                      " restored_bytes=" + std::to_string(request.restored) +
                      " remapped_bytes=" + std::to_string(request.remapped));
@@ -3541,7 +3554,13 @@ bool ComponentTextCache::Lease::TryReserveSnapshot(
     return false;
   impl_->capture_boundary = boundary;
   impl_->capture_tokens.assign(tokens.begin(), tokens.end());
-  impl_->preserve_source = preserve;
+  // Once prefill reaches the last grid on a large RAM-only continuation,
+  // allow replacement of its earlier checkpoint just like the final snapshot.
+  const bool tail =
+      !impl_->cache->queue && purpose == SnapshotPurpose::kHistory &&
+      boundary >= 221184 && impl_->prompt.size() - boundary <= 2048 &&
+      impl_->cached != 0 && impl_->cached < boundary;
+  impl_->preserve_source = preserve && !tail;
   impl_->purpose = purpose;
   return true;
 }
@@ -4133,15 +4152,33 @@ ComponentTextCache::Lease::PlannedCaptures(
       {impl_->prompt.size(),
        impl_->cached,
        stable,
-       0,
+       impl_->common_tokens,
        true,
-       false,
+       // Do not spend the last long-context slot on an almost identical tail.
+       !impl_->cache->queue && impl_->common_tokens >= impl_->cached + 4096 &&
+           impl_->prompt.size() - impl_->common_tokens >= 2048 &&
+           impl_->common_tokens <= 196608,
        {},
        cache::GridLimit(impl_->cache->budget, private_bytes),
        branches});
   std::vector<PlannedCapture> captures;
+  // For large RAM-only prompts save the deepest optional grid instead
+  // of pinning multiple private states. Learned branch points stay intact.
+  cache::Rows deepest = 0;
+  if (!impl_->cache->queue && impl_->prompt.size() >= 98304 &&
+      impl_->cache->budget <= (std::size_t{7} << 30))
+    for (const auto& point : plan)
+      if (!point.required && point.purpose == cache::CheckpointPurpose::kGrid)
+        deepest = std::max(deepest, point.boundary);
   for (const auto& capture : plan)
     if (!capture.required &&
+        !(capture.purpose == cache::CheckpointPurpose::kGrid &&
+          capture.boundary < deepest &&
+          // Keep a midpoint for document edits when there is headroom.
+          !(impl_->prompt.size() <= 147456 &&
+            impl_->cache->budget >= (std::size_t{5} << 30) &&
+            capture.boundary > impl_->prompt.size() * 2 / 5 &&
+            capture.boundary <= impl_->prompt.size() / 2)) &&
         !HasSnapshotFor(std::span<const cache::Token>(impl_->prompt)
                             .first(capture.boundary)))
       captures.push_back(
