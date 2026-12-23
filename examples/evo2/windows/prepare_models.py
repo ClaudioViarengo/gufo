@@ -1,5 +1,5 @@
 """Prepare only the verified Multilingual Fix releases, without starting Gufo."""
-import argparse, hashlib, os, shutil, subprocess, sys, tempfile
+import json, argparse, hashlib, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
@@ -35,7 +35,7 @@ def verify(path, expected):
             raise ValueError(f'Unsupported or damaged file: {path}')
     return path
 
-def materialize(target, size, digest, variant=None, source=None):
+def materialize(target, size, digest, variant, source):
     if target.exists():
         return verify(target,digest)
     target.parent.mkdir(exist_ok=True,parents=True)
@@ -43,26 +43,78 @@ def materialize(target, size, digest, variant=None, source=None):
         raise OSError(f'Need {size/1e9+0.14:.2f} GB free for {target.name}')
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         out=Path(temp)/target.name
-        if source:
-            subprocess.run([system/'WindowsPowerShell/v1.0/powershell.exe','-NoProfile',
+        subprocess.run([system/'WindowsPowerShell/v1.0/powershell.exe','-NoProfile',
                             '-ExecutionPolicy','Bypass','-File',root/'Convert-Qwen.ps1',
                             source,out,variant],check=True)
-        else:
-            subprocess.run([system/'curl.exe','-fLsS','--retry','3','--proto','=https',
-                            '--proto-redir','=https','-o',out,draft_url],check=True)
         verify(out,digest).rename(target)  # Windows refuses to replace an existing file
     return target
 
 def companion(folder,name):
     return next((d/name for d in (folder,legacy,library) if (d/name).is_file()),library/name)
 
-def prepare(kind,path):
+sources=json.loads((root/'huggingface.json').read_text('utf-8-sig'))
+cache=library/'sources'
+
+def fetch(item):
+    url=item['url']
+    if not url.startswith('https://huggingface.co/') or not url.endswith('.gguf'):
+        raise ValueError('Invalid download URL')
+    cache.mkdir(parents=True,exist_ok=True)
+    target=cache/url.rsplit('/',1)[1]
+    if target.exists():
+        return verify(target,item['sha'])
+    partial=target.with_suffix('.gguf.part')
+    received=partial.stat().st_size if partial.exists() else 0
+    size=item['size']
+    if received>size:
+        raise ValueError('Oversized partial file: '+str(partial))
+    if received<size:
+        if shutil.disk_usage(cache).free<size-received+128*1024**2:
+            raise OSError('Insufficient disk space for '+target.name)
+        print(f'Hugging Face | {target.name} | {(size-received)/1e9:.2f} GB',flush=True)
+        subprocess.run([system/'curl.exe','-fL','--progress-bar','--retry','3',
+                        '--proto','=https','--proto-redir','=https','-C','-',
+                        '-o',partial,url],check=True)
+    if partial.stat().st_size!=size:
+        raise ValueError('Incomplete download. Run Models.cmd again.')
+    try:
+        verify(partial,item['sha'])
+    except ValueError:
+        partial.rename(partial.with_name(partial.name+'.bad-'+os.urandom(4).hex()))
+        raise
+    partial.rename(target)
+    return target
+
+def find_local(kind,directory):
+    name,source_size,_,size,*_=variants[kind]
+    candidates=[library/kind/name,legacy/name,library/name,directory/name]
+    candidates.extend(sorted(directory.rglob(name)) if directory.is_dir() else [])
+    return next((p for p in candidates if p.is_file() and p.stat().st_size in (source_size,size)),None)
+
+def find_vision(kind,path,directory):
+    projector=variants[kind][-2]
+    if kind=='Uncensored':
+        for parent in (library/kind,legacy):
+            if (parent/vision_name).is_file():
+                return verify(parent/vision_name,vision_hash)
+    candidates=([path.parent/projector] if path else [])+[library/kind/projector,cache/projector,library/projector]
+    if directory.is_dir():
+        candidates.extend(sorted(directory.rglob(projector)))
+    for p in dict.fromkeys(candidates):
+        if p.is_file() and p.stat().st_size==sources[kind][-1]['size']:
+            try:
+                return verify(p,variants[kind][-1])
+            except ValueError:
+                print('Ignoring mismatched projector:',p)
+    return fetch(sources[kind][-1])
+
+def prepare(kind,path,directory):
     name,source_size,source_hash,size,digest,projector,phash=variants[kind]
     folder=library/kind
     target=folder/name
-    if path.stat().st_size==size:
+    if path and path.stat().st_size==size:
         model=verify(path,digest)
-    elif path.stat().st_size==source_size:
+    elif path:
         verify(path,source_hash)
         cached=legacy/name
         if not target.exists() and cached.is_file():
@@ -70,21 +122,38 @@ def prepare(kind,path):
         else:
             model=materialize(target,size,digest,kind,path)
     else:
-        raise ValueError('Unsupported file size: '+str(path))
-    draft_path=materialize(companion(path.parent,draft),240356608,draft_hash)
-    vision=path.parent/projector
-    if kind=='Uncensored' and (folder/vision_name).exists():
-        vision=verify(folder/vision_name,vision_hash)
-    elif vision.is_file():
-        verify(vision,phash)
-        if kind=='Uncensored':
-            vision=materialize(folder/vision_name,902822048,vision_hash,'Vision',vision)
-    elif kind=='Uncensored' and (legacy/vision_name).is_file():
-        vision=verify(legacy/vision_name,vision_hash)
-    else:
-        raise ValueError('Missing matching Vision file: '+str(vision)+
-                         '. Place it beside the selected model and retry Models.cmd.')
+        sys.path.insert(0,str(root/'model-tools-evo2.2'))
+        import multilingual
+        items=sources[kind][:-1]+sources['Fix']
+        needed=source_size+size+2500000000
+        paths=[]
+        for item in items:
+            filename=item['url'].rsplit('/',1)[1]
+            p=cache/filename
+            matches=[p,library/filename]
+            if directory.is_dir():
+                matches.extend(directory.rglob(filename))
+            local=next((x for x in matches if x.is_file() and x.stat().st_size==item['size']),None)
+            paths.append(local)
+            if not local:
+                partial=p.with_suffix('.gguf.part')
+                needed+=max(0,item['size']-(partial.stat().st_size if partial.exists() else 0))
+        if shutil.disk_usage(library).free<needed:
+            raise OSError(f'Allow {needed/1e9:.1f} GB free for {kind} including temporary files')
+        files=[verify(p,item['sha']) if p else fetch(item) for p,item in zip(paths,items)]
+        with tempfile.TemporaryDirectory(dir=library) as work:
+            fixed=Path(work)/name
+            multilingual.build(kind,files[:-1],files[-1],fixed)
+            verify(fixed,source_hash)
+            model=materialize(target,size,digest,kind,fixed)
+    vision=find_vision(kind,path,directory)
+    if kind=='Uncensored' and vision.name!=vision_name:
+        vision=materialize(folder/vision_name,902822048,vision_hash,'Vision',vision)
+    draft_file=companion(path.parent if path else model.parent,draft)
+    draft_path=verify(draft_file,draft_hash) if draft_file.is_file() else fetch(
+        dict(url=draft_url,size=240356608,sha=draft_hash))
     save(kind,model,draft_path,vision)
+
 
 def save(kind,model,draft_path,vision):
     doc=app.presets.load_document(app.settings_file)
@@ -105,38 +174,41 @@ def save(kind,model,draft_path,vision):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('--model',type=Path)
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument('--model',type=Path)
+    group.add_argument('--download',choices=['standard','uncensored','both'],type=str.lower)
     parser.add_argument('--directory',type=Path,default=Path.home()/'.lmstudio/models')
     args=parser.parse_args()
     if args.model:
         path=args.model.resolve(strict=True)
         for kind,(_,s,_,t,*_) in variants.items():
             if path.stat().st_size in (s,t):
-                prepare(kind,path)
+                prepare(kind,path,args.directory.resolve())
                 return
         raise ValueError('Unsupported GGUF size')
-    candidates=[]
-    for kind,(name,*_) in variants.items():
-        paths=sorted(args.directory.resolve().rglob(name))
-        if not paths:
-            paths=[d/name for d in (library/kind,legacy) if (d/name).is_file()]
-        candidates.extend((kind,path) for path in paths)
-    if not candidates:
-        print('No supported Qwen4 Q6_K found. Run Models.cmd later.')
+    directory=args.directory.resolve()
+    rows=[(k,find_local(k,directory),directory) for k in variants]
+    if args.download:
+        for row in rows:
+            if args.download in ('both',row[0].lower()):prepare(*row)
         return
-    print('Qwen4 35B | DFlash2 + Vision | Allow 56 GB free per new copy')
-    for i,(kind,path) in enumerate(candidates,1):
-        print(f'{i:2}) {kind:10} Q6_K  {path.stat().st_size/1e9:5.2f} GB')
+    print('Qwen4 35B | Multilingual Fix + DFlash2 + Vision')
+    for i,(kind,path,_) in enumerate(rows,1):
+        info=f'local {path.stat().st_size/1e9:.2f} GB' if path else (
+            f'Hugging Face {sum(x["size"] for x in sources[kind])/1e9:.2f} GB')
+        print(f'{i:2}) {kind:10} Q6_K | {info}')
+    print('Missing files download automatically. Allow 166 GB free per fresh setup.')
     while True:
-        answer=input('Number / D 1 details / A all / Enter skip: ').strip().lower()
+        answer=input('Number / D 1 details / A both / Enter skip: ').strip().lower()
         if not answer:return
         if answer=='a':
-            for row in candidates:prepare(*row)
+            for row in rows:prepare(*row)
             return
         index=answer.removeprefix('d').strip()
-        if index.isdecimal() and 1<=int(index)<=len(candidates):
-            row=candidates[int(index)-1]
-            if answer.startswith('d'):print(row[1])
+        if index in ('1','2'):
+            row=rows[int(index)-1]
+            if answer.startswith('d'):
+                print(row[1] or '\n'.join(x['url'] for x in sources[row[0]]))
             else:
                 prepare(*row)
                 return

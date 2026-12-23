@@ -10,16 +10,18 @@ A Windows-focused fork of [Gufo v0.44.0](https://github.com/gufo-org/gufo/tree/v
 
 ### Prebuilt Windows x64 package
 
-[Download Gufo EVO 2 for gfx1151](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2.1/Gufo-EVO2-v0.44.0-evo2.1-windows-x86_64-gfx1151.zip) · [SHA256](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2.1/SHA256SUMS.txt) · [Installation options](examples/evo2/windows/README.txt)
+[Download Gufo EVO 2 for gfx1151](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2.2/Gufo-EVO2-v0.44.0-evo2.2-windows-x86_64-gfx1151.zip) · [SHA256](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2.2/SHA256SUMS.txt) · [Installation options](examples/evo2/windows/README.txt)
 
-1. Verify the ZIP with PowerShell `Get-FileHash .\Gufo-EVO2-v0.44.0-evo2.1-windows-x86_64-gfx1151.zip` and compare the result with SHA256SUMS.txt. Extract the entire archive and run **Install.cmd** as a normal user.
+1. Verify the ZIP with PowerShell `Get-FileHash .\Gufo-EVO2-v0.44.0-evo2.2-windows-x86_64-gfx1151.zip` and compare the result with SHA256SUMS.txt. Extract the entire archive and run **Install.cmd** as a normal user.
 2. The installer downloads the verified runtime, embedded Python and GUI dependencies (about 385 MB). Allow 2.5 GB free plus your models. No compiler is needed. It adds a desktop shortcut and a dedicated OpenCode provider. OpenCode and GGUF files are separate.
-3. Choose a detected Qwen4 35B Multilingual Fix Q6_K model or press Enter to skip. **Models.cmd** in the installed folder repeats preparation. Use **D 1** for full paths. Allow 56 GB free for each new conversion.
+3. Choose **1** Standard, **2** Uncensored, **A** both or Enter to skip. **LM Studio is optional.** Setup reuses verified local files and downloads missing files from Hugging Face. Run **Models.cmd** later to repeat. Use **D 1** for details.
 4. Launch **Gufo EVO 2** and check the selected preset. Restart OpenCode to see the provider. The first generation loads the model. The launcher listens on 8090 and the engine uses 8080.
 
-**Windows installer update v0.44.0-evo2.1** supports the exact lmstudio-community Standard and AtomicChat Uncensored AD builds listed in the [model guide](examples/evo2/windows/README.txt). Each model supplies its own weights and matching Vision projector. Preparation verifies SHA-256, preserves originals, converts only incompatible tensors and reuses verified copies. DFlash2 uses a separate 240 MB draft downloaded on demand. New presets use 262144 context tokens, unlimited output and thinking within context, and disabled reasoning replay. Adjust context to fit available memory.
+**Windows installer v0.44.0-evo2.2** downloads [Standard](https://huggingface.co/lmstudio-community/Qwen4-35B-A3B-GGUF) or [Uncensored AD](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) Q6_K with its own Vision projector, applies [Multilingual Fix v3.2](https://huggingface.co/LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA) to each model separately, and prepares verified DFlash2 + Vision presets. See the [pinned revisions and checksums](examples/evo2/windows/huggingface.json). Interrupted transfers resume on retry.
 
-**Already installed v0.44.0-evo2?** Close the GUI and copy `Models.cmd`, `prepare_models.py`, `Convert-Qwen.ps1` and `QwenConverter.cs` from the ZIP beside the installed `launcher.py`. Run **Models.cmd**. The engine binary is unchanged.
+Allow 166 GB free for a fresh build or 272 GB for both including temporary space. Local Multilingual Fix files need about 56 GB per conversion. For unattended setup use **.\Install-Gufo-EVO2.ps1 -DownloadModels Both**. Prepared presets use 262144 tokens of context and unlimited output and thinking within context. Adjust context to fit available memory.
+
+**Already installed a previous EVO 2 ZIP?** Close the GUI and run **Update-Models.cmd** from the new extracted ZIP. For a custom installation path see the [model guide](examples/evo2/windows/README.txt). The engine is unchanged.
 
 This is an unsigned community build for Windows 11 x64. The scripts in [examples/evo2/windows](examples/evo2/windows) are the installer sources. Use the packaged ZIP above for installation. The automatic GitHub source archives do not include the executable.
 

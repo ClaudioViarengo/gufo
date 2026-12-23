@@ -75,5 +75,26 @@
     "kind": "wheel",
     "hash": "f4bcbefc124291925f1a26446da31a5178f9483862233b23c0c96a20701f670c",
     "url": "https://files.pythonhosted.org/packages/7f/9c/34f6962f9b9e9c71f6e5ed806e0d0ff03c9d1b0b2340088a0cf4bce09b18/flask-3.1.3-py3-none-any.whl"
+  },
+  {
+    "size": 12580189,
+    "hash": "919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30",
+    "url": "https://files.pythonhosted.org/packages/d1/71/b1ce51834c21020d189332979d38ba7350eb6cd7ca8c8ec424a663b0ca6f/numpy-2.5.5-cp312-cp312-win_amd64.whl",
+    "kind": "wheel",
+    "name": "numpy-2.5.5-cp312-cp312-win_amd64.whl"
+  },
+  {
+    "size": 118475,
+    "hash": "70bcd10edfe697fb2dad6e40af2234b9d8ece9a41a99761405121ebda1c3c1cd",
+    "url": "https://files.pythonhosted.org/packages/b3/bb/d71d6da82763528c2c2ed6b59a9d6142c6595545a4c448e2085d155e88c2/gguf-0.19.0-py3-none-any.whl",
+    "kind": "wheel",
+    "name": "gguf-0.19.0-py3-none-any.whl"
+  },
+  {
+    "size": 154977,
+    "hash": "f570b8a68c24563f835c398a63114daabc93edac6d96500018bf944ebe6b3e17",
+    "url": "https://files.pythonhosted.org/packages/53/e8/1f393fa258c0f26d284e8d511b928106754871d2b62a1bb3365aaf220540/pyyaml-6.0.5-cp312-cp312-win_amd64.whl",
+    "kind": "wheel",
+    "name": "pyyaml-6.0.5-cp312-cp312-win_amd64.whl"
   }
 ]

@@ -6,20 +6,28 @@ param(
     [ValidateSet('auto','1','2')][string]$OpenCodeSchema='auto',
     [ValidateRange(1024,65535)][int]$GuiPort=8090,
     [ValidateRange(1024,65535)][int]$EnginePort=8080,
+    [ValidateSet('Standard','Uncensored','Both')][string]$DownloadModels,
     [string]$ModelPath, [string]$ModelsDir, [switch]$SkipModels,
-    [switch]$SkipOpenCode, [switch]$NoShortcut
+    [switch]$UpdateModels, [switch]$SkipOpenCode, [switch]$NoShortcut
 )
 $ErrorActionPreference='Stop'
+if($DownloadModels -and ($ModelPath -or $SkipModels)){throw 'Use -DownloadModels separately from -ModelPath or -SkipModels.'}
 if (![Environment]::Is64BitProcess -or $env:OS -ne 'Windows_NT') {throw 'Use 64-bit PowerShell on Windows.'}
 if($GuiPort -eq $EnginePort){throw 'GUI and engine ports must differ.'}
 $Destination=[IO.Path]::GetFullPath($Destination)
 $Cache=[IO.Path]::GetFullPath($Cache)
-if(Test-Path -LiteralPath $Destination){throw "Installation already exists. Choose a new -Destination or use the existing launcher: $Destination"}
+if($UpdateModels){
+    foreach($part in 'launcher.py','python\python.exe','options.json','runtime\gufo.exe'){
+        if(!(Test-Path -LiteralPath (Join-Path $Destination $part) -PathType Leaf)){throw 'Select a previous EVO 2 ZIP installation using -Destination.'}
+    }
+    if((Get-FileHash -LiteralPath "$Destination\runtime\gufo.exe").Hash -ne (Get-FileHash -LiteralPath "$PSScriptRoot\gufo-evo2.exe").Hash){throw 'Different engine version. Use a new destination.'}
+}elseif(Test-Path -LiteralPath $Destination){throw "Installation already exists. Choose a new -Destination or use the existing launcher: $Destination"}
 if($Cache.StartsWith($Destination+'\',[StringComparison]::OrdinalIgnoreCase) -or $Cache -eq $Destination){throw 'Use an external cache folder.'}
 $engine=Join-Path $PSScriptRoot 'gufo-evo2.exe'
 if((Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash -ne 'af978c89bd4d3da95134d6d9169ba63946af1b706273808b7b533fe7f526916d'){throw 'Engine checksum mismatch.'}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $items=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'dependencies.json') -Raw | ConvertFrom-Json
+if($UpdateModels){$items=@($items|Where-Object {$_.name -match '^(gguf|numpy|pyyaml)-'})}
 [IO.Directory]::CreateDirectory($Cache) | Out-Null
 function Test-GufoDependency($Path,$Item){
     return (Test-Path -LiteralPath $Path -PathType Leaf) -and (Get-Item -LiteralPath $Path).Length -eq $Item.size -and (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Item.hash
@@ -36,9 +44,23 @@ foreach($item in $items){
         [IO.File]::Move($tmp,$file)
     }
 }
+$python=Join-Path $Destination 'python\python.exe'
 $work=$Destination+'.install-'+[guid]::NewGuid().ToString('N')
 [IO.Directory]::CreateDirectory($work)|Out-Null
-foreach($name in 'gui','launcher.py','Models.cmd','prepare_models.py','QwenConverter.cs','Convert-Qwen.ps1','LICENSE','licenses','NOTICE','THIRD_PARTY_NOTICES.md','README.txt','dependencies.json'){
+if($UpdateModels){
+    $tools="$Destination\model-tools-evo2.2"
+    if(!(Test-Path -LiteralPath $tools)){
+        foreach($item in $items){
+            [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $Cache $item.name),$work)
+        }
+        [IO.Directory]::Move($work,$tools)
+    }else{[IO.Directory]::Delete($work)}
+    foreach($name in 'Models.cmd','prepare_models.py','huggingface.json','multilingual.py','QwenConverter.cs','Convert-Qwen.ps1','README.txt'){
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Destination -Force
+    }
+    Write-Host "Model tools updated in $Destination"
+}else{
+foreach($name in 'gui','launcher.py','Models.cmd','prepare_models.py','huggingface.json','multilingual.py','QwenConverter.cs','Convert-Qwen.ps1','LICENSE','licenses','NOTICE','THIRD_PARTY_NOTICES.md','README.txt','dependencies.json'){
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $work -Recurse
 }
 Write-Host 'Extracting verified dependencies...'
@@ -54,7 +76,7 @@ if($LASTEXITCODE){throw 'Engine check failed. Check AMD graphics driver and VC++
 [IO.Directory]::CreateDirectory("$work\models")|Out-Null
 @{guiPort=$GuiPort;enginePort=$EnginePort;schema=$OpenCodeSchema;opencode=(!$SkipOpenCode)}|ConvertTo-Json|Set-Content -LiteralPath "$work\options.json" -Encoding ASCII
 [IO.Directory]::Move($work,$Destination)
-$python=Join-Path $Destination 'python\python.exe'
+
 & $python -X utf8 "$Destination\launcher.py" --install
 if($LASTEXITCODE){throw "Launcher configuration failed. See README.txt in $Destination for recovery."}
 if(!$NoShortcut){
@@ -69,8 +91,10 @@ if(!$NoShortcut){
     }else{Write-Warning 'Existing shortcut left unchanged.'}
 }
 Write-Host "Installed in $Destination"
+}
 if(!$SkipModels){
     $params=@()
+    if($DownloadModels){$params+=@('--download',$DownloadModels)}
     if($ModelPath){$params+=@('--model',$ModelPath)}
     if($ModelsDir){$params+=@('--directory',$ModelsDir)}
     & $python -X utf8 "$Destination\prepare_models.py" @params

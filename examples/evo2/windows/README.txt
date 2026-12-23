@@ -1,4 +1,4 @@
-Gufo EVO 2 | 0.44.0-evo2.1 | Windows 11 x64 | AMD gfx1151
+Gufo EVO 2 | 0.44.0-evo2.2 | Windows 11 x64 | AMD gfx1151
 https://github.com/ClaudioViarengo/gufo
 Unofficial Qwen4 35B-A3B build. No GGUF weights included.
 
@@ -18,11 +18,30 @@ Unofficial Qwen4 35B-A3B build. No GGUF weights included.
    The first generation loads the selected model. Stop unloads it.
 
 Preparing Qwen4 35B Multilingual Fix Q6_K
-  Install.cmd scans %USERPROFILE%\.lmstudio\models. Type a number, D 1 for
-  full details, A for all or Enter to skip. Close the GUI before re-running
-  Models.cmd from the installed folder. Keep the matching projector next
-  to its original GGUF. Only these exact SHA-256 verified builds qualify.
+  LM Studio is optional. Choose 1 Standard, 2 Uncensored, A both or Enter
+  to skip. Use D 1 for details. Models.cmd repeats setup with the GUI closed.
+  Local verified models take priority. Setup scans the installed models
+  folder, the older Gufo-EVO-X2 download folder and %USERPROFILE%\.lmstudio\models
+  (override the last directory with -ModelsDir). Missing files download
+  directly from pinned Hugging Face revisions. No Hugging Face CLI required.
 
+  Sources listed in huggingface.json
+    lmstudio-community/Qwen4-35B-A3B-GGUF (Standard Q6_K and BF16 projector)
+    AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF (both AD-Q6_K shards and F16 projector)
+    LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA (v3.2)
+  The installer applies the adapter to each model's own output head to
+  reconstruct the verified local GGUF. AtomicChat shards are joined in order.
+  It checks the source, reconstructed and converted hashes before saving.
+  No model weights are bundled. The respective model licenses apply.
+  Downloads use models\sources and can resume after interruption. Run
+  Models.cmd again. If only a projector is missing, the model is reused.
+
+  From scratch allow about 53 GB and 55 GB of transfers respectively,
+  plus the shared draft and adapter. Allow 166 GB free for either build
+  or 272 GB for both in sequence, including temporary space. The cache
+  retains the downloaded originals. The merged intermediate is temporary.
+
+  Supported local files
   lmstudio-community Standard
     Qwen4-35B-A3B-Multilingual-Fix-Q6_K.gguf
     mmproj-Qwen4-35B-A3B-BF16.gguf
@@ -36,17 +55,18 @@ Preparing Qwen4 35B Multilingual Fix Q6_K
   with F32 patch embeddings. Both generate Q8_0 output.weight from that
   same model's F16 head for DFlash2. No external weights are spliced in.
   The separate 240 MB draft downloads from gufo-org on Hugging Face when
-  missing. All expected hashes and the pinned URL are in prepare_models.py.
+  missing. The draft hash and URL are in prepare_models.py.
   Originals stay in place. Allow 56 GB free per new conversion. SHA-256
   verification can take minutes. Verified copies in models or the legacy
   Gufo-EVO-X2 download folder can be reused. Keep referenced files in place.
   The last prepared preset is selected. Generation and thinking budgets
   are -1 within context and preserve thinking is off for new presets.
 
-  Existing v0.44.0-evo2 ZIP installation: exit the GUI, copy Models.cmd,
-  prepare_models.py, Convert-Qwen.ps1 and QwenConverter.cs from the new
-  ZIP beside the installed launcher.py and run Models.cmd. The engine is
-  unchanged. Keep your API key, options and existing presets.
+  For an existing EVO 2 Windows ZIP installation, exit the GUI and run
+  Update-Models.cmd in the new extracted ZIP. For custom paths use
+  .\Install-Gufo-EVO2.ps1 -UpdateModels -Destination D:\GufoEVO2
+  This refreshes only the model tools and guide. Existing presets and API
+  credentials stay in place. Selecting a model refreshes its preset.
 
 Local API http://127.0.0.1:8090/v1 | Engine http://127.0.0.1:8080/v1
 The launcher bearer key is created locally in client-api.key. Never publish
@@ -61,7 +81,9 @@ PowerShell options (from this extracted folder)
   .\Install-Gufo-EVO2.ps1 -SkipOpenCode -NoShortcut -Destination C:\GufoEVO2
   .\Install-Gufo-EVO2.ps1 -ModelsDir D:\Models
   .\Install-Gufo-EVO2.ps1 -ModelPath D:\Models\Qwen4-35B-A3B-Multilingual-Fix-Q6_K.gguf
+  .\Install-Gufo-EVO2.ps1 -DownloadModels Both
   .\Install-Gufo-EVO2.ps1 -SkipModels
+  Models.cmd --download both (also accepts standard or uncensored)
   After setup, Models.cmd --directory D:\Models or Models.cmd --model FILE
 Default destination %LOCALAPPDATA%\Gufo-EVO2-0.44.0
 Default cache %LOCALAPPDATA%\Gufo-EVO2-Downloads (override with -Cache)
