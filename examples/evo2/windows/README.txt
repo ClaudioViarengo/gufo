@@ -1,4 +1,4 @@
-Gufo EVO 2 | 0.44.0-evo2 | Windows 11 x64 | AMD gfx1151
+Gufo EVO 2 | 0.44.0-evo2.1 | Windows 11 x64 | AMD gfx1151
 https://github.com/ClaudioViarengo/gufo
 Unofficial Qwen4 35B-A3B build. No GGUF weights included.
 
@@ -8,13 +8,45 @@ Unofficial Qwen4 35B-A3B build. No GGUF weights included.
    Python required. The installer uses curl, Windows PowerShell, and about
    2.5 GB free disk space, plus your models. Internet required for first
    installation. Current AMD graphics driver and VC++ x64 runtime required.
-3. Start Gufo EVO 2 from the desktop. Save a preset with a compatible GGUF,
-   a unique API model name and optional matching mmproj and DFlash2 files.
-   Adjust the context to fit your machine. The initial setting is 32768.
+3. Choose a model during setup or press Enter to skip. Launch Gufo EVO 2
+   from the desktop. If you skipped preparation, save your own compatible
+   GGUF preset. Manual setup starts at 32768 tokens. Prepared presets use
+   262144 tokens. Reduce this value if your available memory requires it.
    The GUI starts without loading any weights. Leave the launcher running.
 4. Restart OpenCode after saving. Select Gufo EVO 2 and the saved model.
    OpenCode itself is not installed. No client default is changed.
    The first generation loads the selected model. Stop unloads it.
+
+Preparing Qwen4 35B Multilingual Fix Q6_K
+  Install.cmd scans %USERPROFILE%\.lmstudio\models. Type a number, D 1 for
+  full details, A for all or Enter to skip. Close the GUI before re-running
+  Models.cmd from the installed folder. Keep the matching projector next
+  to its original GGUF. Only these exact SHA-256 verified builds qualify.
+
+  lmstudio-community Standard
+    Qwen4-35B-A3B-Multilingual-Fix-Q6_K.gguf
+    mmproj-Qwen4-35B-A3B-BF16.gguf
+  AtomicChat Uncensored
+    Qwen4-35B-A3B-Uncensored-Multilingual-Fix-AD-Q6_K.gguf
+    mmproj-Qwen4-35B-A3B-F16.gguf
+
+  Standard splits packed HC tensors, preserves the down weights, and
+  decodes the injection and SSM gate weights to F32. AtomicChat keeps
+  these weights intact and converts its own Vision projector to BF16
+  with F32 patch embeddings. Both generate Q8_0 output.weight from that
+  same model's F16 head for DFlash2. No external weights are spliced in.
+  The separate 240 MB draft downloads from gufo-org on Hugging Face when
+  missing. All expected hashes and the pinned URL are in prepare_models.py.
+  Originals stay in place. Allow 56 GB free per new conversion. SHA-256
+  verification can take minutes. Verified copies in models or the legacy
+  Gufo-EVO-X2 download folder can be reused. Keep referenced files in place.
+  The last prepared preset is selected. Generation and thinking budgets
+  are -1 within context and preserve thinking is off for new presets.
+
+  Existing v0.44.0-evo2 ZIP installation: exit the GUI, copy Models.cmd,
+  prepare_models.py, Convert-Qwen.ps1 and QwenConverter.cs from the new
+  ZIP beside the installed launcher.py and run Models.cmd. The engine is
+  unchanged. Keep your API key, options and existing presets.
 
 Local API http://127.0.0.1:8090/v1 | Engine http://127.0.0.1:8080/v1
 The launcher bearer key is created locally in client-api.key. Never publish
@@ -27,6 +59,10 @@ another launcher, exit it first or choose different ports.
 PowerShell options (from this extracted folder)
   .\Install-Gufo-EVO2.ps1 -GuiPort 8092 -EnginePort 8082 -OpenCodeSchema 1
   .\Install-Gufo-EVO2.ps1 -SkipOpenCode -NoShortcut -Destination C:\GufoEVO2
+  .\Install-Gufo-EVO2.ps1 -ModelsDir D:\Models
+  .\Install-Gufo-EVO2.ps1 -ModelPath D:\Models\Qwen4-35B-A3B-Multilingual-Fix-Q6_K.gguf
+  .\Install-Gufo-EVO2.ps1 -SkipModels
+  After setup, Models.cmd --directory D:\Models or Models.cmd --model FILE
 Default destination %LOCALAPPDATA%\Gufo-EVO2-0.44.0
 Default cache %LOCALAPPDATA%\Gufo-EVO2-Downloads (override with -Cache)
 Existing destination and shortcut are preserved. For a cached offline

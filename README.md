@@ -10,11 +10,16 @@ A Windows-focused fork of [Gufo v0.44.0](https://github.com/gufo-org/gufo/tree/v
 
 ### Prebuilt Windows x64 package
 
-[Download Gufo EVO 2 for gfx1151](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2/Gufo-EVO2-v0.44.0-windows-x86_64-gfx1151.zip) · [SHA256](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2/SHA256SUMS.txt) · [Installation options](examples/evo2/windows/README.txt)
+[Download Gufo EVO 2 for gfx1151](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2.1/Gufo-EVO2-v0.44.0-evo2.1-windows-x86_64-gfx1151.zip) · [SHA256](https://github.com/ClaudioViarengo/gufo/releases/download/v0.44.0-evo2.1/SHA256SUMS.txt) · [Installation options](examples/evo2/windows/README.txt)
 
-1. Verify the ZIP with PowerShell `Get-FileHash .\Gufo-EVO2-v0.44.0-windows-x86_64-gfx1151.zip` and compare the result with SHA256SUMS.txt. Extract the entire archive and run **Install.cmd** as a normal user.
+1. Verify the ZIP with PowerShell `Get-FileHash .\Gufo-EVO2-v0.44.0-evo2.1-windows-x86_64-gfx1151.zip` and compare the result with SHA256SUMS.txt. Extract the entire archive and run **Install.cmd** as a normal user.
 2. The installer downloads the verified runtime, embedded Python and GUI dependencies (about 385 MB). Allow 2.5 GB free plus your models. No compiler is needed. It adds a desktop shortcut and a dedicated OpenCode provider. OpenCode and GGUF files are separate.
-3. Launch **Gufo EVO 2**, select a compatible model and save the preset. Restart OpenCode to see the provider. The first generation loads the model. The launcher listens on 8090 and the engine uses 8080.
+3. Choose a detected Qwen4 35B Multilingual Fix Q6_K model or press Enter to skip. **Models.cmd** in the installed folder repeats preparation. Use **D 1** for full paths. Allow 56 GB free for each new conversion.
+4. Launch **Gufo EVO 2** and check the selected preset. Restart OpenCode to see the provider. The first generation loads the model. The launcher listens on 8090 and the engine uses 8080.
+
+**Windows installer update v0.44.0-evo2.1** supports the exact lmstudio-community Standard and AtomicChat Uncensored AD builds listed in the [model guide](examples/evo2/windows/README.txt). Each model supplies its own weights and matching Vision projector. Preparation verifies SHA-256, preserves originals, converts only incompatible tensors and reuses verified copies. DFlash2 uses a separate 240 MB draft downloaded on demand. New presets use 262144 context tokens, unlimited output and thinking within context, and disabled reasoning replay. Adjust context to fit available memory.
+
+**Already installed v0.44.0-evo2?** Close the GUI and copy `Models.cmd`, `prepare_models.py`, `Convert-Qwen.ps1` and `QwenConverter.cs` from the ZIP beside the installed `launcher.py`. Run **Models.cmd**. The engine binary is unchanged.
 
 This is an unsigned community build for Windows 11 x64. The scripts in [examples/evo2/windows](examples/evo2/windows) are the installer sources. Use the packaged ZIP above for installation. The automatic GitHub source archives do not include the executable.
 

@@ -6,6 +6,7 @@ param(
     [ValidateSet('auto','1','2')][string]$OpenCodeSchema='auto',
     [ValidateRange(1024,65535)][int]$GuiPort=8090,
     [ValidateRange(1024,65535)][int]$EnginePort=8080,
+    [string]$ModelPath, [string]$ModelsDir, [switch]$SkipModels,
     [switch]$SkipOpenCode, [switch]$NoShortcut
 )
 $ErrorActionPreference='Stop'
@@ -37,7 +38,7 @@ foreach($item in $items){
 }
 $work=$Destination+'.install-'+[guid]::NewGuid().ToString('N')
 [IO.Directory]::CreateDirectory($work)|Out-Null
-foreach($name in 'gui','launcher.py','LICENSE','licenses','NOTICE','THIRD_PARTY_NOTICES.md','README.txt','dependencies.json'){
+foreach($name in 'gui','launcher.py','Models.cmd','prepare_models.py','QwenConverter.cs','Convert-Qwen.ps1','LICENSE','licenses','NOTICE','THIRD_PARTY_NOTICES.md','README.txt','dependencies.json'){
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $work -Recurse
 }
 Write-Host 'Extracting verified dependencies...'
@@ -68,4 +69,11 @@ if(!$NoShortcut){
     }else{Write-Warning 'Existing shortcut left unchanged.'}
 }
 Write-Host "Installed in $Destination"
-Write-Host 'Start Gufo EVO 2 from the desktop, then select and save your GGUF. Restart OpenCode after saving.'
+if(!$SkipModels){
+    $params=@()
+    if($ModelPath){$params+=@('--model',$ModelPath)}
+    if($ModelsDir){$params+=@('--directory',$ModelsDir)}
+    & $python -X utf8 "$Destination\prepare_models.py" @params
+    if($LASTEXITCODE){throw "Gufo installed. Retry model preparation with $Destination\Models.cmd."}
+}
+Write-Host 'Open Gufo EVO 2 from the desktop. Restart OpenCode after saving presets.'
