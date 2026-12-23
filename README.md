@@ -1,192 +1,185 @@
-> **EVO 2 fork** based on v0.44.0. See the [Windows build, long-context measurements and optional OpenAI gateway](examples/evo2/README.md). Release links below point to upstream Gufo.
+# Gufo EVO 2 for AMD Ryzen AI Max
 
-# Gufo: The ***Open Source*** AMD Ryzen AI engine
+A Windows-focused fork of [Gufo v0.44.0](https://github.com/gufo-org/gufo/tree/v0.44.0) for long coding sessions on the Radeon 8060S (`gfx1151`). The primary target is Qwen4 35B A3B with a single active session, optional DFlash2 and vision.
 
-<p align="center">
-  <img src="assets/gufo-logo.jpg" alt="Gufo logo" width="180">
-</p>
+**The biggest gain was a repeat edit near 256K.** EVO 2 restored 260,096 of 260,779 input tokens and reached the first streamed token in **0.85 s**, down from **147.76 s** on EVO. First-pass processing was slightly slower in this run. [See the full comparison](#coding-benchmarks).
 
-<p align="center">
-  <a href="https://github.com/gufo-org/gufo/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/gufo-org/gufo?label=release&amp;logo=github&amp;style=flat&amp;labelColor=141714&amp;color=2f5d3a"></a>
-  <a href="https://gufo.blog/docs"><img alt="Documentation" src="https://img.shields.io/badge/docs-gufo.blog-2f5d3a?logo=readthedocs&amp;logoColor=white&amp;style=flat&amp;labelColor=141714&amp;color=2f5d3a"></a>
-  <a href="docs/extension-api.md#versions"><img alt="Extension API series" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgufo-org%2Fgufo%2Fmain%2Finclude%2Fgufo%2Fext%2Fapi-series.json&amp;query=%24.minor&amp;prefix=0.&amp;label=extension%20API&amp;logo=cplusplus&amp;style=flat&amp;labelColor=141714&amp;color=2f5d3a"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/gufo-org/gufo?logo=opensourceinitiative&amp;logoColor=white&amp;style=flat&amp;labelColor=141714&amp;color=2f5d3a"></a>
-</p>
+[Windows installation](#windows-installation) · [Run the engine](#run-the-engine) · [GUI and OpenCode](#gui-and-opencode) · [Optimizations](#optimizations) · [Benchmarks](#coding-benchmarks) · [Troubleshooting](#troubleshooting-and-rollback)
 
-<p align="center">
-  <a href="https://gufo.blog/blog"><img alt="Blog" src="https://img.shields.io/badge/blog-gufo.blog-2f5d3a?logo=rss&amp;logoColor=white&amp;style=flat&amp;labelColor=141714"></a>
-  <a href="https://huggingface.co/gufo-org"><img alt="Hugging Face" src="https://img.shields.io/badge/hugging%20face-gufo--org-2f5d3a?logo=huggingface&amp;style=flat&amp;labelColor=141714"></a>
-  <a href="https://x.com/gufoengine"><img alt="Follow on X" src="https://img.shields.io/badge/follow-%40gufoengine-2f5d3a?logo=x&amp;logoColor=white&amp;style=flat&amp;labelColor=141714"></a>
-</p>
+## Windows installation
 
-Gufo is an open-source inference engine for AMD Ryzen AI machines with
-unified memory: Strix Halo, Gorgon Halo, Strix Point and Gorgon Point, from
-32 GiB to 192 GiB. It serves language and vision, embedding, reranking, speech
-recognition, speech synthesis, image, video and music models over
-OpenAI-compatible APIs, from a single binary with kernels tuned
-for RDNA 3.5. It runs on Linux, where releases are built and tested, and
-natively on Windows.
+Build from the `codex/evo2-gfx1151` branch. Upstream Gufo release ZIPs contain the upstream engine. Model weights, projectors and private client settings are supplied separately.
 
-Gufo supports at most two models per slot of each class, the best that fit,
-and checks each one against the original before optimizing it. Its cache is built for coding agents that
-resend long conversations, and extensions let you bring your own model. Large
-models can also run across [two machines](docs/two-machines/README.md) joined by USB4.
+### 1. Prepare the machine
 
-## Choose a model
+The measured system was a GMKtec EVO-X2 with a Ryzen AI Max 395, Radeon 8060S and 64 GB of shared memory. Available RAM, the GPU memory budget, model format and other applications all affect the context that fits.
 
-<p align="center">
-  <img src="docs/figures/model-classes.svg" alt="Gufo runs on five AMD machines with 32 to 192 GiB of memory; its models fall into classes, each class has slots of at most two models, and the class decides what one machine can run at once." width="760">
-</p>
+Install these prerequisites on Windows 11 x64.
 
-<p align="center"><em>The machine sets the memory; the class sets what fits in it.</em></p>
+- Current AMD graphics driver and Visual Studio 2022 Build Tools with **Desktop development with C++**, MSVC x64 and a Windows SDK.
+- Git, CMake 3.29 or newer, Ninja, and Python 3.12. The Visual Studio wrapper below loads the bundled build tools.
+- [Rustup](https://rustup.rs/) with the MSVC x64 toolchain. The repository pins Rust in [rust-toolchain.toml](rust-toolchain.toml).
+- A full vcpkg checkout, TheRock 10.1.0 for Windows gfx1151 and the XRT 2.21 SDK. The commands below install these into a new workspace. XRT headers are needed to build. The optional NPU designs and IRON are outside this GPU setup.
 
-A model's **class** is its size and architecture: dense models read every
-weight for every token, mixtures of experts (MoE) only a few billion. The class
-decides its speed and how much memory it leaves for other models, such as a
-**companion** that adds voice or search to a text model. Each class has slots
-of at most two models: one for a text class, one per task for companions
-(embedding, reranking, speech to text, text to speech, and decision, which is
-in progress) and studio models
-(image, video, music, and 3D, which is in progress).
+Use **PowerShell** in a writable directory with a short path. Keep the same session for all steps. If you already have the SDKs, set the three paths to your installations and skip their downloads.
 
-[Models](docs/models/README.md#choose-a-model) defines each class and what fits
-beside it; the table below gives each model's peak memory.
-
-## Models
-
-<!-- BEGIN GENERATED README MODELS -->
-| Model | Class | Memory | What it does | Weights license |
-| --- | --- | ---: | --- | --- |
-| [DeepSeek V4.1 Flash](docs/models/deepseek-v4.1-flash.md) | Frontier | 123 GiB | Text and images, experts streamed from SSD | MIT |
-| [Qwen3.8 Flash-Next](docs/models/qwen3.8-flash-next.md) | Large MoE | 91-96 GiB | Text and images | [Qwen Community License 1.0](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/main/LICENSE) |
-| [NemoChonk Nano 95B-A7B](docs/models/nemochonk-nano.md) | Large MoE | 61-70 GiB | Text and images | [Mistral 5 Ecosystem Open Weight License](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/blob/main/LICENSE.md); model-as-a-service providers and companies over $1B in revenue need a separate license |
-| [Qwen3.8 27B](docs/models/qwen3.8-27b.md) | Medium dense | 35-38 GiB | Text and images | Apache 2.0 |
-| [Qwen4 35B-A3B](docs/models/qwen4-35b-a3b.md) | Medium MoE | 35-39 GiB | Text and images | Apache 2.0 |
-| [Inkling 2 Mini](docs/models/inkling-2-mini.md) | Medium MoE | 32-34 GiB | Text and images | Apache 2.0 |
-| [EmbeddingGemma 2](docs/models/embeddinggemma-2.md) | Embedding | 1.1 GiB | Embeddings for text, images, audio and video | Apache 2.0 |
-| [Qwen3-Reranker 0.6B](docs/models/qwen3-reranker-0.6b.md) | Reranking | 3.0 GiB | Reranking search results | Apache 2.0 |
-| [Qwen3-ASR 1.7B](docs/models/qwen3-asr.md) | Speech to text | 5.1 GiB | Speech to text | Apache 2.0 |
-| [Qwen3-TTS 1.7B](docs/models/qwen3-tts.md) | Text to speech | 6.5 GiB | Text to speech and voice cloning | Apache 2.0 |
-| Work in progress | Decision | | Typed answers about text and media | |
-| [Qwen-Image-2.1](docs/models/qwen-image-2.1.md) | Image | 30-35 GiB | Image generation and editing | [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE), non-commercial |
-| [Qwen-Image-2.1-Turbo](docs/models/qwen-image-2.1.md#qwen-image-21-turbo) | Image | 30-35 GiB | Eight-step image generation and editing | [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE), non-commercial |
-| [MiniMax H3](docs/models/minimax-h3.md) | Video | Not measured | Video with sound | [MiniMax H3 Community License](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE) |
-| [YuE2 3B](docs/models/yue2.md) | Music | Not measured | Songs from a style and lyrics | CC BY-NC 4.0, non-commercial |
-| Work in progress | 3D | | 3D objects from text or images | |
-<!-- END GENERATED README MODELS -->
-
-Each model page lists the files to download, the modes and the measured speed.
-Gufo's own code is MIT; the weights keep their publishers' terms.
-
-Extensions add more models without changing Gufo. With `gufo` set up as in the
-[quickstart](#quickstart), install a reviewed one from the
-[extension registry](https://github.com/gufo-org/gufo-extension):
-
-```sh
-gufo extension install lfm3
+```powershell
+git clone --branch codex/evo2-gfx1151 https://github.com/ClaudioViarengo/gufo.git gufo-evo2
+Set-Location gufo-evo2
+$repo = (Get-Location).Path
+$deps = Join-Path (Split-Path $repo -Parent) 'evo2-deps'
+New-Item -ItemType Directory -Force -Path $deps | Out-Null
+$env:VCPKG_ROOT = Join-Path $deps 'vcpkg'
+$env:HIP_PATH = Join-Path $deps 'therock'
+$xrt = Join-Path $deps 'xrt'
+git clone https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
+& "$env:VCPKG_ROOT\bootstrap-vcpkg.bat"
 ```
 
-[Extensions](docs/extensions.md) explains what that runs and how to trust it;
-the [catalogue](https://gufo.blog/extensions) lists the official and community
-extensions.
+Download the two SDK archives and verify the checksums pinned in [BUILD-WINDOWS.md](BUILD-WINDOWS.md) before extraction.
 
-Gufo also runs [Loom packages](docs/models/loom.md): every
-[loom-fun](https://huggingface.co/loom-fun) text package, on AMD's Loom
-kernels, served through the same APIs. Each package keeps its own model's
-license.
-
-## Quickstart
-
-This is the short form of the [quickstart](docs/quickstart.md): it runs Gufo in
-its container and serves Qwen4 35B-A3B, which needs about 40 GiB of free memory.
-
-Define `gufo` to run in the container, with the GPU and a writable models folder:
-
-```sh
-mkdir -p models
-gufo() {
-  podman run --rm -it --network host \
-    --userns=keep-id:uid=1000,gid=1000 --group-add keep-groups \
-    --device /dev/kfd --device /dev/dri --device /dev/accel/accel0 \
-    --ulimit memlock=-1 \
-    -e GUFO_MODELS_DIR=/models -v ./models:/models \
-    -v gufo-extensions:/home/gufo/.local/share/gufo/extensions \
-    ghcr.io/gufo-org/toolboxes/gufo-runtime:latest gufo "$@"
+```powershell
+function Install-GufoSdkArchive($Url, $Expected, $Destination) {
+    $archive = Join-Path $deps ($Url.Split('/')[-1])
+    curl.exe -fL --retry 3 -o $archive $Url
+    if ($LASTEXITCODE -ne 0) { throw "Download failed for $Url" }
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $Expected) {
+        throw "Unexpected SHA256 for $archive"
+    }
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    tar.exe -xf $archive -C $Destination
+    if ($LASTEXITCODE -ne 0) { throw "Extraction failed for $archive" }
 }
+Install-GufoSdkArchive 'https://stable.repo.amd.com/rocm/core/tarball/therock-dist-windows-gfx1151-10.1.0.tar.gz' '42698635d66eee273fd0ef580b68494aa2363a4fa6cf733db7806438863a8136' $env:HIP_PATH
+Install-GufoSdkArchive 'https://github.com/Xilinx/XRT/releases/download/2.21.75/xrt_windows_sdk.zip' 'ccc244c2c423588972ade76142cdc01049477aaa39a35be97e782b97eb7c5295' $xrt
 ```
 
-Download the model and its DFlash2 draft model, about 37 GB; Gufo checks every
-file:
+### 2. Build and verify
 
-```sh
-gufo model install qwen4-35b-a3b-q4
+The patch command updates the SDK's HIP math headers for MSVC compatibility. Repeat it after replacing the SDK. Initial configuration builds vcpkg dependencies and can take several minutes. Stop on any error before continuing.
+
+```powershell
+py -3.12 tools\windows\patch_sdk_math.py $env:HIP_PATH
+$xrtConfig = (Join-Path $xrt 'xrt_sdk\xrt\share\cmake\XRT').Replace('\','/')
+.\tools\windows\vs-env.cmd cmake --preset windows-release -B build/evo `
+    "-DXRT_DIR=$xrtConfig" -DGUFO_EXTENSIONS=qwen4_35b_a3b `
+    -DCMAKE_HIP_ARCHITECTURES=gfx1151 -DGUFO_RELEASE_VERSION=0.44.0-evo2
+.\tools\windows\vs-env.cmd cmake --build build/evo --target gufo --parallel 8
+$gufo = Join-Path $repo 'build\evo\gufo.exe'
+& $gufo --version
+& $gufo diagnose
 ```
 
-Serve the model, then ask it something from another terminal:
+Check for the EVO 2 version and the `qwen4_35b_a3b` extension. This build selects that extension only. Keep the executable, DLLs and runtime subdirectories together.
 
-```sh
-gufo serve llm --model qwen4-35b-a3b-q4 --served-model-name qwen \
-  --speculative dflash2 \
-  --dflash-model /models/qwen4-35b-a3b-q4/Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf
+## Run the engine
 
-curl http://localhost:8080/v1/chat/completions -H "Content-Type: application/json" \
-  -d '{"model": "qwen", "messages": [{"role": "user", "content": "Say something"}]}'
+Choose either direct serving or the launcher below. Both use the same GPU. Stop the direct server with **Ctrl+C** before starting the same preset through the GUI.
+
+For a first text-only check, replace the path with a Gufo-compatible GGUF. A quantization label alone does not guarantee tensor compatibility.
+
+```powershell
+$model = 'C:\Models\Qwen4-35B-A3B-Multilingual-Fix-Q6_K.gguf'
+& $gufo serve --host 127.0.0.1 --port 8080 --sessions 1 llm `
+    --model $model --served-model-name qwen4-evo --context 8192
 ```
 
-Any OpenAI client works with the base URL `http://localhost:8080/v1`: Open
-WebUI, the OpenAI SDKs, Codex and other agents. With less than 64 GiB of
-memory, pick a model that fits from [models](docs/models/README.md#memory). If
-the GPU isn't found, run `gufo diagnose` and see
-[troubleshooting](docs/troubleshooting.md#the-gpu-isnt-found). For the Debian
-or Arch Linux package, Nix, a source build or Windows, see
-[install](docs/install/README.md).
+From another PowerShell window, check `Invoke-RestMethod http://127.0.0.1:8080/v1/models` once the engine is ready. For the long-context setup, supply a compatible DFlash2 draft and the vision projector for the **same model variant**. Keep the model files separate.
 
-## Documentation
+```powershell
+$draft = 'C:\Models\Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf'
+$projector = 'C:\Models\mmproj-Qwen4-35B-A3B-BF16.gguf'
+$env:GUFO_EVO_VISION_IDLE_SECONDS = '60'
+& $gufo serve --host 127.0.0.1 --port 8080 --sessions 1 llm `
+    --model $model --served-model-name qwen4-evo --context 262144 `
+    --speculative dflash2 --dflash-model $draft --mmproj $projector `
+    --max-tokens -1 --think on --reasoning-effort high --preserve-thinking off
+```
 
-The documentation is on [gufo.blog/docs](https://gufo.blog/docs), one version
-per release, and in [`docs/`](docs/README.md) for the development version.
+Leave RAM cache on Auto. In the GUI, use `-1` for both output and thinking budgets if you want no additional token cap. The remaining context, stop conditions and client limits still apply. OpenCode can manage conversation history and compaction with Preserve reasoning in history set to Off.
 
-- **Get started:** [install](docs/install/README.md), [models](docs/models/README.md),
-  [command line](docs/cli/README.md), [server API](docs/server/README.md).
-- **Run it well:** [cache](docs/cache.md),
-  [troubleshooting](docs/troubleshooting.md), [benchmarks](docs/benchmarks.md),
-  [versions](docs/versions.md).
-- **Extend it:** [extensions](docs/extensions.md),
-  [writing an extension](docs/writing-extensions.md),
-  [extension API](docs/extension-api.md).
+## GUI and OpenCode
 
-The [changelog](CHANGELOG.md) and [releases](https://github.com/gufo-org/gufo/releases)
-list what changed.
+The optional [GUI integration](examples/evo2/README.md) targets a specific revision of [Gufo-GUI](https://github.com/thomas9120/Gufo-GUI). Use a separate checkout. The following commands run from the EVO 2 repository root. The test checks authentication, model listing and validation without loading a model.
 
-## Principles
+```powershell
+git clone https://github.com/thomas9120/Gufo-GUI.git ../Gufo-GUI-evo
+git -C ../Gufo-GUI-evo checkout 6e4eff80b39cdd5433335ca4aff4491215cf67dc
+$patch = (Resolve-Path examples/evo2/gui.patch).Path
+git -C ../Gufo-GUI-evo apply --check $patch
+git -C ../Gufo-GUI-evo apply $patch
+Copy-Item examples/evo2/gufo_api.py ../Gufo-GUI-evo/tools/gui/
+py -3.12 -m venv ../Gufo-GUI-evo/.venv
+$python = (Resolve-Path ../Gufo-GUI-evo/.venv/Scripts/python.exe).Path
+& $python -m pip install -r ../Gufo-GUI-evo/tools/gui/requirements.txt
+& $python examples/evo2/test_gateway.py ../Gufo-GUI-evo
+$env:GUFO_GATEWAY_KEY = & $python -c "import secrets; print(secrets.token_urlsafe(32))"
+& $python ../Gufo-GUI-evo/tools/gui/server.py --port 8090
+```
 
-- **Unified memory.** Every kernel is written for AMD's unified-memory APUs and
-  tuned on Strix Halo. The memory decides which classes fit; two machines
-  together serve what one can't hold.
-- **The best models per slot.** Each slot of a class holds at most two models.
-  Fewer models means less code to maintain and more time to optimize and test
-  each one. Each model keeps its own kernels, so a change to one can't break
-  another.
-- **Quality before speed.** Every model has a quality report that compares it
-  with an independent reference; an optimization that changes the output isn't
-  one.
-- **Real workloads.** Concurrent requests, cancellation and long conversations
-  are first-class, not afterthoughts.
-- **Small production footprint.** Few runtime dependencies; development and
-  reference tools stay out of the package.
+1. Open [the launcher](http://127.0.0.1:8090). Select the built `gufo.exe`, bind the engine to `127.0.0.1:8080`, and save a preset for each model with a unique API name. Set the context, draft and projector for each preset.
+2. Keep the launcher running. In OpenCode or another OpenAI-compatible client, set the base URL to **`http://127.0.0.1:8090/v1`**, supply the same bearer key and select a saved model ID. Allow time for cold loading. The public example leaves client configuration to you.
+3. The first generation loads the requested preset. Switching to a different model stops the idle engine and clears the RAM cache. After editing a running preset, unload and reload it to apply changes.
 
-## Contributing
+The example generates a fresh key for this PowerShell session. For repeat use, supply the same random key from your local secret store to the launcher and client. Without `GUFO_GATEWAY_KEY` the patched GUI starts without the gateway. The key protects the gateway only. Keep both ports on loopback and route shared clients through 8090 to avoid races with direct requests on 8080.
 
-Contributions are welcome: Gufo needs the Ryzen AI community to keep
-improving. [CONTRIBUTING.md](CONTRIBUTING.md) explains what belongs in Gufo
-and what belongs in an extension. To add a model without changing Gufo,
-[write an extension](docs/writing-extensions.md).
+| Route relative to `/v1` | Purpose |
+|---|---|
+| `GET /models`, `GET /models/{id}` | Inspect saved models without loading weights |
+| `POST /chat/completions`, `POST /responses`, `POST /completions` | Forward OpenAI-compatible requests to Gufo, including streaming |
+| `GET /gufo/status` | Check the active model, engine state and gateway request count |
+| `POST /gufo/load` | Send `{"model":"qwen4-evo"}` to load a saved preset |
+| `POST /gufo/unload` | Send the same JSON or `{}` to release the active model from memory |
 
-## License
+The last three routes are local extensions. Send JSON with `Authorization: Bearer <key>`. If a switch or unload returns HTTP 409, let the current request finish and retry.
 
-Gufo's original code is [MIT licensed](LICENSE). Its design builds on other
-open-source engines, listed in [reference projects](docs/reference-projects.md). Adapted code and dependencies
-keep their own notices in [NOTICE](NOTICE),
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `licenses/`, installed
-under `share/licenses/gufo`. Model weights aren't bundled and keep their
-publishers' terms.
+## Optimizations
+
+| Area | How EVO 2 works |
+|---|---|
+| Long-context cache | In RAM-only sessions a late aligned checkpoint can replace its earlier source near the end of a large continuation. This avoids rereading an entire prompt after a small edit when cache space is tight. |
+| Coding sessions | Tracks the common prefix even on long partial hits, learns useful branch points and considers intermediate and tool-result boundaries. Logs expose common, selected and unretained token counts. Changing reasoning effort can change the prompt prefix. |
+| Unified memory | Tries smaller prefill workspaces when a wide pass would exceed the available memory budget. At long contexts, automatic snapshot capacity can reach 6.25 GiB when there is headroom. |
+| N-gram reads | A second cache keeps evicted rows using up to 16 MiB of row storage. A complete prefetch can overlap the read and host copy with early layer execution. |
+| HIP attention and MoE | Specializes the eight-split attention merge for 256-wide heads. Wide mixture-of-experts routing accumulates counts in shared memory before updating global counters. |
+| DFlash2 | Reacts more quickly to rejected drafts at long contexts and adjusts the cost of verification when observed acceptance is low. |
+| Vision | Uploads vision weights on demand, reuses workspace and releases idle resources. Set `GUFO_EVO_VISION_IDLE_SECONDS` to 5–3600 before starting the engine. Default 60 seconds. Memory pressure can trigger earlier release. |
+| Performance panel | Monitor shows live metrics. Benchmark measures local requests. Auto Tune proposes settings to apply in the launcher. Diagnostics shows cache reuse, N-gram and vision events. |
+
+## Coding benchmarks
+
+**EVO → EVO 2** on the same machine and Standard Qwen4-35B-A3B-Multilingual-Fix Q6_K model. One sequence per build, one session, 262,144-token context, DFlash2, automatic RAM cache, disk cache off, temperature 0 and seed 42. The benchmark alone requested a 128-token thinking budget within 704 output tokens. Each pair used the same request hash.
+
+The prompts contained excerpts of Gufo source plus independent coding exercises. Growth extended the excerpt, an edit changed the final instruction, and the branch inserted a change after roughly 100K tokens. The switch from High to XHigh at 192K changed the prefix. TTFT measures seconds to first streamed content, including reasoning. Total time includes generation.
+
+| Task | Input tokens | TTFT (s) | Total (s) | Decode (tok/s) | Reuse (%) |
+|---|---:|---:|---:|---:|---:|
+| 100K Python initial | 102301 | 55.58 → 55.70 | 57.30 → 57.44 | 111.15 → 108.21 | 0.00 → 0.00 |
+| 100K Python edit | 102304 | 1.34 → 1.42 | 3.97 → 4.09 | 105.47 → 103.65 | 98.09 → 98.09 |
+| 128K TypeScript growth | 130989 | 17.62 → 17.86 | 19.60 → 19.86 | 103.17 → 101.83 | 76.61 → 76.61 |
+| 128K TypeScript edit | 130992 | 1.43 → 1.39 | 4.95 → 4.92 | 124.63 → 124.36 | 98.50 → 98.50 |
+| 128K TypeScript branch | 130982 | 16.36 → 16.48 | 19.33 → 19.50 | 89.90 → 88.42 | 78.06 → 78.06 |
+| 192K C++20 growth | 196528 | 108.31 → 109.79 | 110.59 → 112.14 | 104.55 → 101.92 | 0.00 → 0.00 |
+| 192K C++20 edit | 196531 | 1.89 → 1.83 | 4.70 → 4.72 | 112.11 → 109.42 | 99.00 → 99.00 |
+| 256K Python growth | 260776 | 38.66 → 39.56 | 42.19 → 43.09 | 101.29 → 101.04 | 74.61 → 74.61 |
+| **256K Python edit** | 260779 | 147.76 → 0.85 | 151.73 → 4.78 | 110.69 → 111.88 | 0.00 → 99.74 |
+| Tool call | 4559 | 3.86 → 2.93 | 5.00 → 4.09 | 82.73 → 81.06 | 0.00 → 0.00 |
+| Tool result | 4629 | 0.26 → 0.28 | 2.28 → 2.30 | 103.77 → 103.61 | 98.34 → 98.34 |
+| Compacted session | 86 | 0.23 → 0.24 | 2.52 → 2.50 | 129.58 → 130.30 | 0.00 → 0.00 |
+
+Across the first nine requests, total time fell **34.7%**, from 414.36 to 270.55 seconds. Excluding the 256K edit, time increased from 262.63 to 265.77 seconds. Aggregate decode fell from 107.40 to 106.27 tok/s. Logical N-gram reads fell from 2,962,687 to 1,611,084, including work avoided by cache reuse. These single-run results do not isolate individual kernel gains.
+
+**Correctness and limits.** Both builds passed the 100K Python checks, TypeScript parsing and C++20 syntax checks. Both failed the 256K Python tasks with a TypeError and a NameError. The tool result and compacted session used fixed transcripts. In additional EVO 2 checks, eight successive tool-result questions returned the expected numbers. Vision answered two image requests in 1.35 and 8.21 seconds with a five-second test timeout and two logged releases. Other model variants were not benchmarked on EVO 2.
+
+## Troubleshooting and rollback
+
+- **Missing DLL or HIP error.** Check [the Windows build notes](BUILD-WINDOWS.md), the driver, SDK paths and the complete build folder. Stop the running engine before relinking.
+- **Model fails to load.** Try a short context and a compatible text model first. Add the matching draft and projector one at a time. Check available host memory and the launcher log.
+- **Slow follow-up.** Compare `common_tokens` and `selected_tokens` in the cache log. A changed prefix limits possible reuse. A large gap may mean the useful checkpoint was not retained.
+- **Rollback.** Keep the previous engine and GUI in separate folders and back up presets before switching. Stop the engine, exit the launcher and reopen the previous installation with its saved configuration. Switching builds discards in-memory state.
+
+## Project and license
+
+See the [original v0.44.0 README](https://github.com/gufo-org/gufo/blob/v0.44.0/README.md), [model guides](docs/models/README.md), [server API](docs/server/README.md), [contributing guide](CONTRIBUTING.md) and [security policy](SECURITY.md). Shared serving changes can affect other extensions, which have not been qualified on this fork.
+
+Gufo is [MIT licensed](LICENSE). See the [GUI license](examples/evo2/GUI-LICENSE), [NOTICE](NOTICE), [third-party notices](THIRD_PARTY_NOTICES.md) and [licenses](licenses/). Model weights remain subject to their publishers’ terms.
