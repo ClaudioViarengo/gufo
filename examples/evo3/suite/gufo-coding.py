@@ -254,6 +254,10 @@ def launch(port):
         web.task_dispatcher.shutdown()
         web.close()
 
+def manual_stop():
+    return (root/'manual-stop.flag').exists() and (
+        '--gateway' in sys.argv or '--search-only' in sys.argv or os.environ.get('GUFO_X3_HEADLESS')=='1')
+
 def gui_only(port):
     # Reopen the current session on a second click. Never POST /api/start.
     import ctypes
@@ -274,6 +278,8 @@ def gui_only(port):
             msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
             # X3 uses an independent snapshot of the local presets.
             with hybrid.exclusive():
+                if manual_stop():return
+                (root/'manual-stop.flag').unlink(missing_ok=True)
                 launch(port)
     except Exception as exc:
         if set(sys.argv) & {"--search-only","--gateway"}:
@@ -289,6 +295,7 @@ if __name__=='__main__':
             import lan
             lan.client(sys.modules[__name__])
             sys.exit(0)
+        if manual_stop():sys.exit(0)
         if '--gateway' in sys.argv:
             from project_service import engine_benchmark, listening
             if engine_benchmark() or listening(18090):sys.exit(0)

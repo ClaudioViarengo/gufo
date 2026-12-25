@@ -67,8 +67,8 @@ function updateControls() {
   $("settings-form").inert = !form || busy || closed;
   $("clear-settings").disabled = !form || busy || closed;
   $("start-button").disabled = !form || busy || active || setupRunning || closed;
-  $("stop-button").disabled = busy || !active || state.state === "stopping" || closed;
-  $("stop-button").hidden=!active;
+  $("stop-button").disabled = busy || closed;
+  $("unload-model").disabled = busy || !active || state.state === "stopping" || closed;
   $("start-button").hidden=active;
   $("save-button").disabled=!presets||busy||closed||!presets.dirty();
   text($("start-button").querySelector("span"),presets?.dirty()?"Save and start":"Start server");
@@ -84,7 +84,7 @@ function updateControls() {
   const other=active&&state.running&&presets&&presets.id!==state.running.preset_id;
   const changed=active&&state.running&&form&&!sameSettings(form.values(),state.running.settings);
   note.hidden=!other&&!changed;
-  if(other)text(note,"Running {name}. Stop the server to switch models.",{name:state.running.preset_name});
+  if(other)text(note,"Running {name}. Choose Unload model only in the preset menu to switch models.",{name:state.running.preset_name});
   else if(changed){
     const liveContext=state.props?.default_generation_settings?.n_ctx??state.running.settings.context;
     if(liveContext && liveContext!==form.values().context)text(note,"Current context · {count} tokens. Changes apply at the next start.",{count:liveContext.toLocaleString(document.documentElement.lang)});
@@ -166,21 +166,23 @@ $("clear-settings").addEventListener("click", () => {
   notice("Fields reset. Save to keep the changes.", true);
 });
 
-$("stop-button").addEventListener("click", () => action(async () => {
+$("unload-model").addEventListener("click", () => action(async () => {
   if (await confirmBusyAction(runtime.state, "stop")) runtime.render(await api("stop", {}));
 }));
-$("exit-button").addEventListener("click", () => action(async () => {
+function stopAll() { return action(async () => {
   if (setupView?.isRunning()) {
     const choice = await ask($("setup-cancel-dialog"));
     if (choice !== "confirm") return;
   }
   if (!await confirmBusyAction(runtime.state, "exit")) return;
-  await api("exit", {});
+  await api("stop", {scope:"all"});
   closed = true;
   setupView?.dispose();
   runtime.close();
   notice("Launcher closed.", true);
-}));
+}); }
+$("stop-button").addEventListener("click", stopAll);
+$("exit-button").addEventListener("click", stopAll);
 $("nav-launcher")?.addEventListener("click", () => setView("launcher"));
 $("nav-setup")?.addEventListener("click", () => setView("setup"));
 $("install-banner-button")?.addEventListener("click", () => setView("setup"));

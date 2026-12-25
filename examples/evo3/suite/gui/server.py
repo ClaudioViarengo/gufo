@@ -493,6 +493,9 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
 
     @app.post("/api/stop")
     def stop():
+        # A model swap still uses the model-only API, including during automatic loading.
+        if request.get_json(silent=True) == {"scope":"all"}:
+            return exit_launcher()
         with action_lock:
             return jsonify(manager.stop() | {"running": running})
 
@@ -505,6 +508,7 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
             stopped = manager.stop()
             if stopped["state"] != "stopped":
                 abort(503, stopped.get("error") or "Gufo is still running; try Stop again.")
+            Path(config_path).with_name("manual-stop.flag").touch()
             shutting_down = True
             # Allow the acknowledgement to reach the browser before closing HTTP.
             threading.Timer(0.3, exit_event.set).start()

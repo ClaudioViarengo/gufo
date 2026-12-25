@@ -320,10 +320,35 @@ def client(app, configure=False):
         web.server_close()
 
 
+def server_address():
+    try:
+        hosts = sorted({v[4][0] for v in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)})
+    except OSError:
+        hosts = []
+    choices = []
+    for ip in hosts:
+        try:
+            if ipaddress.IPv4Address(ip).is_loopback:continue
+            with socket.socket() as test:test.bind((address(ip),0))
+            choices.append(ip)
+        except (ValueError,OSError):
+            continue
+    print('SERVER - this PC / questo PC')
+    for i,ip in enumerate(choices,1):
+        print(f'  {i}  {ip}')
+    while True:
+        host = input('Server IPv4 or number (not the client IP, Enter = local only): ').strip()
+        if not host:return ''
+        if host in map(str,range(1,len(choices)+1)):host=choices[int(host)-1]
+        try:
+            if ipaddress.IPv4Address(host).is_loopback:raise ValueError()
+            with socket.socket() as test:test.bind((address(host),0))
+            return host
+        except (ValueError,OSError):
+            print('Indirizzo non assegnato a questo server. Usa l’IPv4 di questo PC. Il client va indicato dopo.')
+
 def configure_server():
-    hosts = sorted({v[4][0] for v in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)})
-    print('Local addresses:', ', '.join(hosts))
-    host = input('Private LAN IPv4 for HTTPS (Enter = local only): ').strip()
+    host = server_address()
     if not host:
         if PAIR.exists() and input('Disable existing LAN pairing? [y/N] ').strip().lower() in ('y','s'):
             PAIR.unlink()
@@ -332,10 +357,25 @@ def configure_server():
         else:
             print('Pairing unchanged:', PAIR)
         return
-    pair(host)
+    if PAIR.exists() and (ROOT/'lan.key').is_file() and h.read(PAIR).get('host')==host:
+        replace = input('Existing pair. Rotate credentials and disconnect previous clients? [y/N] ')
+        rotate = replace.strip().lower() in ('y','s','yes','si')
+    else:
+        rotate = True
+    if rotate:
+        try:pair(host)
+        except OSError as err:
+            raise SystemExit(f'Cannot use {host}:{PORT}. Check the server address and port availability. {err}') from None
     print('Transfer privately to your client:', PAIR)
     print('Keep lan.key on the server. Pairing is valid for one year.')
-    client_ip = input('Client IPv4 to allow TCP 18443 on Private networks (requires UAC, Enter = manual firewall): ').strip()
+    while True:
+        client_ip = input('CLIENT - second PC IPv4 for TCP 18443 (UAC, Enter = manual firewall): ').strip()
+        if not client_ip:break
+        try:
+            if address(client_ip)==host or ipaddress.IPv4Address(client_ip).is_loopback:raise ValueError()
+            break
+        except ValueError:
+            print('Inserisci l’IPv4 privato del secondo PC, diverso da quello del server.')
     if client_ip:
         import subprocess
         env = dict(os.environ, GUFO_SERVER=host, GUFO_CLIENT=address(client_ip))
@@ -389,7 +429,7 @@ if __name__ == '__main__':
             time.sleep(1)
         sys.exit(0)
     if ps.listening(18090):
-        raise SystemExit('Close Gufo before changing configuration.')
+        raise SystemExit('Gufo is still running on port 18090. Click Stop all or Exit, wait a few seconds and retry.')
     for folder in ('cache', 'rollback', 'opencode'):
         (ROOT / folder).mkdir(exist_ok=True)
     if not ps.OPTIONS.exists():

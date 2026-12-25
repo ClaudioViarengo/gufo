@@ -234,6 +234,8 @@ h1{font-size:25px}h2{font-size:17px}h3{font-size:15px}
  .server-toolbar{position:relative}
  .server-controls{margin:0}
  .server-controls button{min-width:120px}
+ .server-controls,.preset-controls{grid-column:1/-1;width:100%}
+ .server-controls button{flex:1;min-width:0}
  .preset-controls{gap:6px}
  .preset-controls>button{flex:1}
  .preset-menu .menu-items{right:-70px}
