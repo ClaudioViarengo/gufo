@@ -1,10 +1,18 @@
 # Gufo Suite EVO-X3 Hybrid
 
-**3.0.0-rc.5 · Windows x64 · Server and OpenCode Client**
+**3.0.0-rc.6 · Windows x64 · Server and OpenCode Client**
 
 Run local language models on a Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) PC and work from a second Windows PC running OpenCode Desktop v2. The server handles generation, image input for compatible models and EmbeddingGemma 2 on the NPU. The client watches authorized project folders, keeps the SQLite FTS5 / FAISS index locally and searches it using the server’s embeddings.
 
-[Full installer](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.5/Gufo-Suite-3.0.0-rc.5-Windows-x64.zip) · [Client only](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.5/Gufo-Suite-3.0.0-rc.5-Client-x64.zip) · [Release and checksums](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.5)
+[Full installer](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.6/Gufo-Suite-3.0.0-rc.6-Windows-x64.zip) · [Client only](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.6/Gufo-Suite-3.0.0-rc.6-Client-x64.zip) · [Release and checksums](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.6)
+
+## Aggiornare un client già abbinato
+
+1. Sul PC client, termina le richieste, chiudi OpenCode e avvia `%LOCALAPPDATA%\Gufo Client\Stop-Client.cmd`.
+2. Estrai lo ZIP **Client-x64** e avvia **Install.cmd**. Anche l’opzione **2** dello ZIP completo installa lo stesso client. L’aggiornamento riutilizza l’abbinamento e l’elenco dei progetti. Per questa correzione puoi mantenere il server RC5.
+3. Riapri OpenCode e avvia `%LOCALAPPDATA%\Gufo Client\Verifica.cmd`. Il rapporto `Verifica-contesto.txt` confronta il valore precedente, il limite sul server, il file aggiornato e il valore del servizio locale OpenCode. Se la CLI non è disponibile, l’ultima colonna indica “non disponibile”. Un progetto può avere impostazioni specifiche.
+
+Il client verifica via HTTPS i limiti di contesto, input e output all’avvio e ogni 60 secondi mentre è attivo. Aggiorna solo i modelli Gufo già configurati e salva una copia della configurazione prima di modificarla. Se il server non risponde mantiene i valori locali e riprova. Quando rileva una differenza chiede alla CLI di OpenCode di ricaricare il profilo. La correzione è inclusa, senza bisogno di Aggiorna.cmd. Per aggiungere nuovi modelli usa Client.cmd.
 
 ## Installazione su due PC
 
@@ -24,7 +32,7 @@ Con il solo uso locale il file non viene creato. Chiudi il launcher con **Exit**
 
 ### Modelli già presenti in LM Studio
 
-La RC5 usa i percorsi originali dei file compatibili. Controlla prima `%USERPROFILE%\.lmstudio\models`. Per una libreria personalizzata imposta `GUFO_LM_MODELS` sul percorso della cartella prima di avviare installer e launcher. Il primo controllo SHA-256 può richiedere diversi minuti. Con **0** rilevi i modelli già pronti. Seleziona un modello per preparare eventuali conversioni e scaricare i soli componenti mancanti. Eliminare o spostare un file in LM Studio può renderlo indisponibile in Gufo. Dopo uno spostamento aggiorna il percorso e ripeti la scansione.
+La RC6 usa i percorsi originali dei file compatibili. Controlla prima `%USERPROFILE%\.lmstudio\models`. Per una libreria personalizzata imposta `GUFO_LM_MODELS` sul percorso della cartella prima di avviare installer e launcher. Il primo controllo SHA-256 può richiedere diversi minuti. Con **0** rilevi i modelli già pronti. Seleziona un modello per preparare eventuali conversioni e scaricare i soli componenti mancanti. Eliminare o spostare un file in LM Studio può renderlo indisponibile in Gufo. Dopo uno spostamento aggiorna il percorso e ripeti la scansione.
 
 ## Setup and operation
 
@@ -33,6 +41,7 @@ This is an unsigned release candidate. Verify the archive with PowerShell Get-Fi
 - **Stop all** and **Exit** close the model, NPU search, launcher and HTTPS listener. Automatic startup stays paused until you explicitly reopen Gufo. To switch models while keeping the launcher running use the preset menu and choose **Unload model only**.
 - **Server** — run Install.cmd, choose 1, select a model or skip, then enter the server’s private IPv4. Enter the client IP to request a private-profile firewall rule or configure TCP 18443 manually. The launcher owns the HTTPS listener. Keep it running. Choosing no IP allows local use. For unattended local-only setup on a new PC use Install.cmd --mode server --model tbrill.
 - **Client** — close OpenCode, run the Client installer, supply the transferred pairing file, approve the exact project roots and reopen OpenCode. Only approved folders are indexed. Use the Gufo Client shortcut to start the local bridge. Stop-Client.cmd stops it. Client.cmd lets you change the folder list, pair again and refresh model metadata. Existing independent OpenCode providers are preserved. Avoid running two Gufo bridges on one PC.
+- **Client upgrades** — close OpenCode and run `%LOCALAPPDATA%\Gufo Client\Stop-Client.cmd`. Run Install.cmd from the Client ZIP or choose Client in the full installer. Pairing and project approvals persist. RC6 checks context, input and output limits on startup and every 60 seconds over the paired connection. It backs up changed profiles, requests an OpenCode reload when available and retries offline. Run Verifica.cmd to refresh and inspect Verifica-contesto.txt. Server RC5 is compatible.
 - **Privacy** — the client sends chat content, images, search queries and eligible source excerpts with relative file names over HTTPS. Indexing can start when an authorized workspace opens. Local exclusions include .gitignore, hidden paths, linked files and common secret patterns. These filters cannot detect every secret. Only authorize projects you can share with the server. Removing permission stops new indexing after restart. The local index cache remains under the client’s cache/projects folder.
 - **Pairing** — the client trusts the supplied server certificate and uses a separate bearer credential. The LAN routes are limited to chat completions, model metadata and embeddings. File access, project leases, admin commands and the dashboard stay local. Keep both configuration folders private. Close the launcher and run Server.cmd to regenerate pairing credentials, change the server IP or disable sharing. Keep the current pairing when prompted to change only the firewall rule. Reopen Gufo and repeat client setup after rotation, an IP change or certificate expiry (one year). Remove the firewall rule Gufo-EVO-X3-HTTPS-18443 when no longer needed.
 - **Search** — the automatic check before directory grep and glob waits for a successful NPU lookup. Explicit reads of known files remain direct. Project changes trigger incremental indexing. If the index is unavailable check the pairing, project authorization, local client gui.log and the server’s embedding model before retrying. Remote queries use the client’s local index, so the server’s local project counters do not include them.
@@ -53,7 +62,7 @@ This is an unsigned release candidate. Verify the archive with PowerShell Get-Fi
 
 ¹ Maximum download in decimal GB for a fresh library, including the matching projector and draft where applicable. **Allow 175 GB free for Standard or Uncensored**. Both can reuse a verified Multilingual Fix source for conversion. Otherwise the installer builds it from pinned inputs and an adapter. Newly downloaded base weights and adapter files used only to build the conversion are discarded after verification. Existing local inputs are preserved. TBrill requires both shards. Weights are downloaded separately and remain subject to each publisher’s terms.
 
-RC5 reads verified GGUF files directly from LM Studio before looking in Gufo’s library. The default is `%USERPROFILE%\.lmstudio\models`. Set `GUFO_LM_MODELS` in your user environment for a custom location. Reuse creates no hard links or duplicate weights. Models, drafts and projectors are validated individually. File identity, size and timestamps are cached after SHA-256 verification. Keep both TBrill shards together. Incomplete external pairs require repair in their original folder. Changes to the LM Studio library can affect Gufo until the next scan.
+RC6 reads verified GGUF files directly from LM Studio before looking in Gufo’s library. The default is `%USERPROFILE%\.lmstudio\models`. Set `GUFO_LM_MODELS` in your user environment for a custom location. Reuse creates no hard links or duplicate weights. Models, drafts and projectors are validated individually. File identity, size and timestamps are cached after SHA-256 verification. Keep both TBrill shards together. Incomplete external pairs require repair in their original folder. Changes to the LM Studio library can affect Gufo until the next scan.
 
 Standard uses one converted model with or without DFlash2. Uncensored can use the original LM Studio head when DFlash2 is off. Gufo retains compatible conversions, required drafts and the converted Vision projector where needed. Choose a model to prepare missing components. Skip performs a local scan only. Search assets are handled separately.
 

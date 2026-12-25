@@ -71,6 +71,8 @@ def run():
             with closing(socket.socket()) as sock:
                 sock.settimeout(.3)
                 if sock.connect_ex(('127.0.0.1',port))==0:
+                    if client:
+                        raise RuntimeError(r'Close OpenCode and run %LOCALAPPDATA%\Gufo Client\Stop-Client.cmd before upgrading.')
                     raise RuntimeError('Close Gufo before installing. No server was stopped.')
     if root.is_relative_to(HERE) or HERE.is_relative_to(root):raise ValueError('Extract the package outside the installation first')
     root.parent.mkdir(parents=True,exist_ok=True)
@@ -81,7 +83,14 @@ def run():
     if root.is_symlink() or (hasattr(root,'is_junction') and root.is_junction()):raise ValueError('Linked installation folder')
     if shutil.disk_usage(root.parent).free<(600000000 if client else 3000000000):raise OSError('Not enough disk space')
     choice=args.model
-    if client and not args.staging:
+    reuse = client and not args.staging and not args.pair and (root/'client.json').is_file()
+    if reuse:
+        if (root/'client.json').is_symlink():raise ValueError('Linked client configuration')
+        existing=json.loads((root/'client.json').read_bytes())
+        if not isinstance(existing,dict) or not all(k in existing for k in ('host','cert','token','projects')):
+            raise ValueError('Invalid client profile. Supply --pair to configure another server.')
+        print('Keeping the existing server pairing and project folders.')
+    if client and not args.staging and not reuse:
         pairing=args.pair or Path(input('Path to Gufo-pair.json from the server > ').strip().strip('"'))
         pairing=pairing.resolve(strict=True)
         if not pairing.is_file():raise ValueError('Select the server pairing file')
@@ -99,7 +108,7 @@ def run():
             if not name.startswith('app/'):continue
             part=Path(name).relative_to('app')
             if client and part.parts[0] in ('bin','Banco','tls-packages','Models.cmd','Server.cmd','Firewall.ps1','Gufo Suite.cmd'):continue
-            if not client and part.name in ('Client.cmd','Stop-Client.cmd'):continue
+            if not client and part.name in ('Client.cmd','Stop-Client.cmd','Verifica.cmd','context_sync.py'):continue
             dst=pending/part
             dst.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(APP/part,dst)
@@ -136,7 +145,12 @@ def run():
     if args.staging:return
     if backup:print('Previous binaries:',backup)
     if client:
-        subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'lan.py','client',pairing],cwd=root,check=True)
+        if not reuse:
+            subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'lan.py','client',pairing],cwd=root,check=True)
+        else:
+            result=subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'context_sync.py'],cwd=root)
+            if result.returncode:
+                print('Keeping current limits. Gufo Client will retry every 60 seconds.')
     elif not args.model:
         subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'lan.py','server'],cwd=root,check=True)
     shortcut(root,client)

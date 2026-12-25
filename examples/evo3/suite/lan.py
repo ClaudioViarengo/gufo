@@ -311,11 +311,14 @@ def client(app, configure=False):
     manager = SimpleNamespace(roots={str(Path(p)).casefold() for p in data['projects']})
     index = ClientIndex(manager, encoder=RemoteEncoder(remote))
     web = Network('127.0.0.1', 18090, app.local_key(), remote=remote, index=index)
+    import context_sync
+    observer = context_sync.watch(app,remote)
     try:
         app.suite_links.atomic(ROOT / 'search-session.key', index.token)
         print('Gufo Client running. Close this window to stop.', flush=True)
         web.serve_forever()
     finally:
+        observer.set()
         index.shutdown()
         web.server_close()
 
