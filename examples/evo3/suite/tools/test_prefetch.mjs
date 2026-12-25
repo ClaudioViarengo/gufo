@@ -124,7 +124,8 @@ try {
     assert.equal((await a.request()).tool_choice,undefined)
     a.before('read',{path:'D:/Fixture/./app.js'})
     a.before('grep',{pattern:'camera'})
-    assert.throws(()=>a.before('glob',{pattern:'**/*.js'}),/gufo_search_project/)
+    await a.before('glob',{pattern:'**/*.js'})
+    assert.equal(calls.at(-1).query,'**/*.js')
     await a.search()
     assert.throws(()=>a.before('read',{path:'other/app.js'}),/gufo_search_project/)
     await a.search()
@@ -170,6 +171,16 @@ try {
     process.env.TEMP="D:\\Fixture\\temp"
     assert.throws(()=>temp.before('shell',{command:cmd}),/gufo_search_project/)
   }finally{if(oldTemp===undefined)delete process.env.TEMP;else process.env.TEMP=oldTemp}
+  const game=await begin('game','Leggi web/game.js','TBrill')
+  game.before('read',{path:'web/game.js',offset:1,limit:60})
+  game.after('read',{path:'web/game.js'})
+  const start=calls.length
+  await game.before('grep',{path:'web',pattern:'drawSnake'})
+  assert.equal(calls.length,start+1)
+  assert.equal(calls.at(-1).query,'web drawSnake')
+  await game.before('grep',{path:'web/game.js',pattern:'drawSnake'})
+  assert.equal(calls.length,start+1)
+  await assert.rejects(game.before('grep',{pattern:'fts5'}),/NPU index not ready/)
   const vision=await begin('vision','Analizza questa foto','future')
   assert.equal((await vision.request()).tool_choice,undefined)
   const quoted=await begin('quoted','Leggi "src/ui/Barra menù.tsx".','future')

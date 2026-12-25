@@ -11,7 +11,7 @@ const GUFO=new Set(["gufo-evox2","gufo-evox3"])
 type Match={path:string,line:number,endLine?:number,offset?:number,limit?:number,text:string,definitions?:string}
 type ToolInput={path?:string,filePath?:string,offset?:number,limit?:number,command?:string,code?:string,workdir?:string,cwd?:string,patchText?:string}
 type Scope={
-  model:string,first:boolean,lookup:boolean,focus:string,direct:boolean,hits:Match[],
+  canSearch:boolean,model:string,first:boolean,lookup:boolean,focus:string,direct:boolean,hits:Match[],
   known:Set<string>,verify:boolean,pending:string,failed:boolean,restored:boolean,explicit:boolean
 }
 const source=/\.(?:tsx?|jsx?|mjs|cjs|mts|cts|vue|svelte|css|scss|less|html?|pyi?|rs|go|java|cpp|hpp|cc|c|h|cs|php|rb|kt|swift|sql|dart|lua|zig|sh|ps1|r|scala|exs?|toml|graphql|proto|cu|hlsl|wgsl|glsl)$/i
@@ -57,7 +57,7 @@ export default Plugin.define({
     const keyFile = "__GUFO_X3_KEY__"
     let disposed = false
     const sessions=new Map<string,Scope>()
-    const fresh=():Scope=>({model:"",first:true,lookup:false,focus:"",direct:false,hits:[],known:new Set(),verify:false,pending:"",failed:false,restored:false,explicit:false})
+    const fresh=():Scope=>({canSearch:false,model:"",first:true,lookup:false,focus:"",direct:false,hits:[],known:new Set(),verify:false,pending:"",failed:false,restored:false,explicit:false})
     function scope(id:string){
       let s=sessions.get(id)
       if(!s){
@@ -310,6 +310,7 @@ export default Plugin.define({
         s.explicit=files.length>0||(s.known.size>0&&/\b(?:stesso file|quel file|file di prima|same file|that file)\b/i.test(text))
         s.lookup=!s.explicit&&lookupIntent(text)
       }
+      s.canSearch=!!registration && !!event.tools[TOOL]
       if(!registration){
         if(event.model.providerID==="gufo-evox2")void connectLocal().catch(()=>{})
         return
@@ -322,7 +323,28 @@ export default Plugin.define({
     await ctx.tool.hook("execute.before",event=>{
       const s=sessions.get(event.sessionID)
       if(!s?.model)return
-      requireLookup(s,event.tool,event.input as ToolInput)
+      if(!s.canSearch || !registration)return
+      const args=event.input as ToolInput & {pattern?:string}
+      if(event.tool==="grep" || event.tool==="glob"){
+        const path=args?.path??args?.filePath
+        const key=fileKey(path)
+        if(key && source.test(key) && s.known.has(key))return
+        if(s.verify){s.verify=false;return}
+        // Await a real semantic pass before the original verification tool runs.
+        // Never run shell commands or modify OpenCode's tool inputs/permissions.
+        const pattern=typeof args?.pattern==="string"?args.pattern.trim():""
+        const query=limited([key,pattern].filter(Boolean).join(" ")||"project files",500)
+        return send("search",{query}).then(answer=>{
+          if(answer.source!=="npu" || !answer.npu || !answer.faiss || answer.cached)
+            throw Error("NPU index not ready. Retry after indexing.")
+          remember(s,answer.results??[])
+          for(const hit of s.hits)learn(s,hit.path)
+          s.pending=""
+          s.direct=true
+          s.failed=false
+        })
+      }
+      requireLookup(s,event.tool,args)
       if(!registration || event.tool!=="read")return
       const input=event.input as {path?:string,filePath?:string,offset?:number,limit?:number}
       const path=input?.path??input?.filePath
