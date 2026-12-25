@@ -92,7 +92,7 @@ def refresh_profile():
                 user.get('providers',{}).get(provider_id,{}).get('name')==label):
                 write_profile(*args,folder=global_path.parent)
 
-def write_profile(name,port,ctx,out,vision=False,folder=None):
+def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None):
     if not re.fullmatch(r'[A-Za-z0-9._-]+',name) or ctx<0 or out==0 or out < -1:
         raise ValueError('Verifica nome API e limiti di contesto e output.')
     folder=folder or config_dir()
@@ -117,11 +117,12 @@ def write_profile(name,port,ctx,out,vision=False,folder=None):
     opts={'baseURL':f'http://127.0.0.1:{api_port}/v1','apiKey':local_key()}
     # -1 is Gufo's sentinel. OpenCode uses positive model capacities.
     provider={'name':label,'models':{}}
-    doc=presets.load_document(settings_file)
-    rows={}
-    for entry in doc['presets']:
-        v=presets.resolved_settings(doc,entry['id'])
-        rows[v['served_model_name']]=(v['context'],v['max_tokens'],hybrid.accepts_images(v))
+    rows=dict(remote_rows or {})
+    if remote_rows is None:
+        doc=presets.load_document(settings_file)
+        for entry in doc['presets']:
+            v=presets.resolved_settings(doc,entry['id'])
+            rows[v['served_model_name']]=(v['context'],v['max_tokens'],hybrid.accepts_images(v))
     rows[name]=(ctx,out,rows[name][2] if name in rows else vision)
     for name,(ctx,out,vision) in rows.items():
         model={'name':name+' (Gufo)'}
@@ -229,9 +230,14 @@ def launch(port):
     try:refresh_profile()
     except Exception as exc:print('OpenCode:',exc,flush=True)
     url=f'http://127.0.0.1:{port}'
+    network=None
     try:
         task=threading.Thread(target=web.run,daemon=True)
         task.start()
+        if (root/'Gufo-pair.json').is_file():
+            import lan
+            try:network=lan.serve(manager.index,lan.catalog,local_key())
+            except Exception as exc:print('LAN unavailable:',exc,flush=True)
         if not suite_links.PORTABLE:
             from dashboard_lan import ensure_dashboard
             ensure_dashboard()
@@ -243,6 +249,9 @@ def launch(port):
         pass
     finally:
         stop.set()
+        if network:
+            network.shutdown()
+            network.server_close()
         manager.stop()
         with suppress(OSError):bridge_key.unlink(missing_ok=True)
         manager.index.shutdown()
@@ -280,6 +289,10 @@ def gui_only(port):
 if __name__=='__main__':
     with open(root/'gui.log','a',encoding='utf-8',buffering=1) as log:
         sys.stdout=sys.stderr=log
+        if (root/'client.json').is_file():
+            import lan
+            lan.client(sys.modules[__name__])
+            sys.exit(0)
         if '--gateway' in sys.argv:
             from project_service import engine_benchmark, listening
             if engine_benchmark() or listening(18090):sys.exit(0)

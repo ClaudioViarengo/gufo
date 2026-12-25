@@ -1,20 +1,30 @@
 # Gufo Suite EVO-X3 Hybrid
 
-**Windows x64 · AMD Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) · 3.0.0-rc.2**
+**3.0.0-rc.3 · Windows x64 · Server and OpenCode Client**
 
-Gufo Suite runs language models on your PC. The GPU generates text, the NPU accelerates supported prefill and vision operations, and a local search service indexes project files for OpenCode. A single launcher manages model presets, an OpenAI-compatible API, live performance data and a coding test bench.
+Run local language models on a Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) PC and work from a second Windows PC running OpenCode Desktop v2. The server handles generation, image input for compatible models and EmbeddingGemma 2 on the NPU. The client watches authorized project folders, keeps the SQLite FTS5 / FAISS index locally and searches it using the server’s embeddings.
 
-[Download the Windows installer and checksums](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.2) · [EVO-X3 source](https://github.com/ClaudioViarengo/gufo/tree/codex/evo3-hybrid)
+[Full installer](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.3/Gufo-Suite-3.0.0-rc.3-Windows-x64.zip) · [Client only](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.3/Gufo-Suite-3.0.0-rc.3-Client-x64.zip) · [Release and checksums](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.3)
 
-## Install on a new PC
+## Installazione su due PC
 
-1. Install the AMD graphics and NPU drivers. This build targets the hardware above. Other devices have not been validated. Use a local drive with room for the package, weights and cache. Check the RAM available for your chosen model and context.
-2. Download the **Windows-x64.zip** release asset and **SHA256SUMS.txt**. In PowerShell, run `Get-FileHash .\Gufo-Suite-3.0.0-rc.2-Windows-x64.zip -Algorithm SHA256` and compare the result. This release candidate is unsigned.
-3. Extract the entire archive to a short local path such as `C:\GufoSetup`. Close any running Gufo instance and double-click **Install.cmd**. Python 3.12, the engine, runtime libraries, GUI and search dependencies are bundled. No system Python, Git, LM Studio or earlier Gufo installation is required.
-4. Choose one model, review its Hugging Face repositories and confirm the download. Choose **0** to skip it and scan existing libraries. The installer verifies SHA-256 digests, installs under `%LOCALAPPDATA%\Gufo Suite` and creates a desktop shortcut.
-5. In **Gufo Suite**, select **Start** to load the model. Check the selected preset and context before use. If memory is tight, reduce the context. To add another model or resume an interrupted transfer, close Gufo and run **Models.cmd** in the installed folder.
+1. **Server** — installa i driver AMD per GPU e NPU. Estrai lo ZIP completo in una cartella breve, chiudi Gufo e avvia Install.cmd. Scegli 1, indica il modello da scaricare oppure 0 per rilevare i modelli locali. Inserisci l’IPv4 privato del server. Lascia vuoto per il solo uso locale.
+2. **Rete privata** — inserisci l’IPv4 del client per creare una regola firewall Windows limitata al secondo PC e alla porta TCP 18443. Richiede conferma UAC. Se preferisci gestire la regola manualmente premi Invio. Non inoltrare la porta sul router. Avvia Gufo e attendi che modello e ricerca NPU siano disponibili.
+3. **Abbinamento** — trasferisci in modo riservato solo il file %LOCALAPPDATA%\Gufo Suite\Gufo-pair.json al client. Contiene una credenziale privata e il certificato pubblico del server. Mantieni lan.key sul server. Elimina le copie di trasferimento dopo la configurazione.
+4. **Client** — chiudi OpenCode Desktop v2. Estrai lo ZIP Client e avvia Install.cmd, oppure scegli 2 nello ZIP completo. Indica il percorso di Gufo-pair.json, poi una cartella di progetto per riga. Premi Invio per terminare. Riapri OpenCode, seleziona il provider Gufo EVO-X3 Hybrid e il modello. Il client non richiede GPU AMD, pesi locali o SSH.
+5. **Verifica** — apri esattamente una delle cartelle autorizzate e chiedi a OpenCode di cercare una funzione con gufo_search_project. La prima scansione può richiedere tempo. Per aggiungere progetti o aggiornare i modelli chiudi OpenCode e avvia %LOCALAPPDATA%\Gufo Client\Client.cmd. Con CLEAR azzeri la lista dei progetti autorizzati.
 
-For unattended model selection, use `Install.cmd --model tbrill`. Other identifiers are listed below. Use `--model skip` to skip the generative model download. The separate search model is requested on first launch.
+## Setup and operation
+
+This is an unsigned release candidate. Verify the archive with PowerShell Get-FileHash -Algorithm SHA256 and compare it with SHA256SUMS.txt. Extract the entire archive before installing. Choose one role per PC. Both use a local endpoint at 127.0.0.1:18090. The full installer includes Python, AMD runtime libraries, GUI, search dependencies and test bench. The smaller Client ZIP omits the native engine, GPU runtime, server TLS package and test bench.
+
+- **Server** — run Install.cmd, choose 1, select a model or skip, then enter the server’s private IPv4. Enter the client IP to request a private-profile firewall rule or configure TCP 18443 manually. The launcher owns the HTTPS listener. Keep it running. Choosing no IP allows local use. For unattended local-only setup on a new PC use Install.cmd --mode server --model tbrill.
+- **Client** — close OpenCode, run the Client installer, supply the transferred pairing file, approve the exact project roots and reopen OpenCode. Only approved folders are indexed. Use the Gufo Client shortcut to start the local bridge. Stop-Client.cmd stops it. Client.cmd lets you change the folder list, pair again and refresh model metadata. Existing independent OpenCode providers are preserved. Avoid running two Gufo bridges on one PC.
+- **Privacy** — the client sends chat content, images, search queries and eligible source excerpts with relative file names over HTTPS. Indexing can start when an authorized workspace opens. Local exclusions include .gitignore, hidden paths, linked files and common secret patterns. These filters cannot detect every secret. Only authorize projects you can share with the server. Removing permission stops new indexing after restart. The local index cache remains under the client’s cache/projects folder.
+- **Pairing** — the client trusts the supplied server certificate and uses a separate bearer credential. The LAN routes are limited to chat completions, model metadata and embeddings. File access, project leases, admin commands and the dashboard stay local. Keep both configuration folders private. Close the launcher and run Server.cmd to regenerate pairing credentials, change the server IP or disable sharing. Reopen Gufo and repeat client setup after rotation, an IP change or certificate expiry (one year). Remove the firewall rule Gufo-EVO-X3-HTTPS-18443 when no longer needed.
+- **Search** — the automatic check before directory grep and glob waits for a successful NPU lookup. Explicit reads of known files remain direct. Project changes trigger incremental indexing. If the index is unavailable check the pairing, project authorization, local client gui.log and the server’s embedding model before retrying. Remote queries use the client’s local index, so the server’s local project counters do not include them.
+- **Local coding** — install OpenCode Desktop v2 with its CLI for coding runs. Node.js and project dependencies are required for React previews. The performance view holds recent gateway output in RAM. Treat generated code, logs, pairing files and rollback folders as private.
+
 
 ## Tested profiles
 
@@ -32,18 +42,11 @@ For unattended model selection, use `Install.cmd --model tbrill`. Other identifi
 
 The launcher searches its own model folders, compatible legacy libraries and LM Studio. Five profiles default to **Prefill + Vision** when the matching projector passes verification. The final image projection can run on the NPU. Deckard has no verified projector in this catalog. Total Recall is text only. Reload the model after changing NPU settings.
 
-## Coding and search
 
-- The launcher runs at [127.0.0.1:18090](http://127.0.0.1:18090/). The API base is `http://127.0.0.1:18090/v1`. The native engine uses port 18080 and embeddings use 18187. Run one installation at a time.
-- The first launch checks the Hugging Face cache and downloads missing **EmbeddingGemma 2** assets, up to 1.53 GB. If access is gated, obtain access from the publisher, set `HF_TOKEN` in your environment and retry from **Models**. Keep the token private.
-- Install OpenCode Desktop v2 with its CLI for coding tasks. Reopen your project and select the Gufo provider. The plugins index the active workspace, search unfamiliar code and read known files directly. The test bench manages coding runs and reports. React previews also require Node.js and the project dependencies.
-- **Performance** shows search latency, cache use, token counts and gateway output. The last 40 responses are held in memory, up to 32,768 characters each. Direct native requests bypass this view. Keep the local dashboard, API keys, generated text and indexes private.
-- Reinstalling a managed copy moves its previous binaries into a sibling rollback folder and transfers its model library and user data. Back up your work before updating.
+## Search assets and maintenance
 
-## Avvio rapido in italiano
-
-Installa i driver AMD per GPU e NPU. Estrai lo ZIP Windows, avvia **Install.cmd**, scegli un modello da **1** a **7** e conferma con **S**. Con **0** puoi usare i modelli locali. Per Standard e Uncensored tieni liberi 175 GB. Apri **Gufo Suite** dal desktop, seleziona il preset e premi **Avvia**. Per riprendere un download chiudi Gufo e avvia `%LOCALAPPDATA%\Gufo Suite\Models.cmd`. OpenCode Desktop v2 serve per il flusso di coding e il Banco prove.
+The first server launch checks the Hugging Face cache and downloads missing EmbeddingGemma 2 files (up to 1.53 GB). Obtain model access from the publisher if required, set HF_TOKEN for the launcher and retry from Models. Keep the token private. Use Models.cmd in the installed server folder to add models or resume interrupted downloads. Reinstalling a managed copy retains a rollback folder. Back up your work before updating. An older installation outside Gufo Suite must be closed before launching this build.
 
 ## Source and credits
 
-This Windows fork builds on [Gufo](https://github.com/gufo-org/gufo). The separate Source ZIP contains the engine, suite, packaging scripts and targeted tests. See the engine LICENSE, NOTICE and THIRD_PARTY_NOTICES.md and the GUI license for attribution. The compiler toolchain and model weights are distributed separately. GitHub’s automatically generated source archives do not include the Windows runtime.
+Based on [Gufo](https://github.com/gufo-org/gufo). See LICENSE, NOTICE, THIRD_PARTY_NOTICES.md and the bundled GUI and dependency licenses. The engine sources are at the repository root. The Windows application and tests are under examples/evo3/suite. To package this revision use Python 3.12+ and examples/evo3/release_lan.py with --rc2 pointing to the verified RC2 Windows ZIP, --wheels pointing to the three pinned Windows wheels listed in WHEELS, --build pointing to a new directory outside the checkout and --out pointing to the output directory. RC2 supplies the unchanged native engine, embedded interpreter and runtime libraries. Model weights and the compiler toolchain are separate.

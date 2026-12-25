@@ -180,10 +180,11 @@ class RetrievalStats:
                     latency_samples=len(times),series=series,recent=list(reversed(self.recent)))
 
 class Service:
-    def __init__(self,manager):
+    def __init__(self,manager,encoder=None):
         self.manager=manager
         self.token=secrets.token_urlsafe(40)
-        self.encoder=Encoder()
+        self.encoder=encoder or Encoder()
+        self.remote_until=0
         self.io=threading.Lock()
         self.hot=catalog.Vectors()
         self.lock=threading.RLock()
@@ -469,7 +470,10 @@ class Service:
                 p.watch.stop()
                 p.watch.join(timeout=1)
             self.hot.discard(p.root)
-        if not wanted and self.proc:self.encoder.close()
+        if not wanted and self.proc and self.remote_until<=now() and self.io.acquire(False):
+            try:
+                if self.remote_until<=now():self.encoder.close()
+            finally:self.io.release()
 
     def work(self,p):
         check=lambda:self.check(p)
@@ -500,7 +504,7 @@ class Service:
                 p.stats['vectors']==p.stats['chunks'] and p.stats['chunks']) else 'FTS5 pronto'
             return
         if not p.stats.get('chunks'):return
-        if not encoder_exe().is_file() or not checkpoint_ready():
+        if isinstance(self.encoder,Encoder) and (not encoder_exe().is_file() or not checkpoint_ready()):
             p.message='FTS5 pronto · encoder da preparare'
             p.retry=now()+60
             return

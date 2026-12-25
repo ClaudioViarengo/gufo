@@ -1,0 +1,398 @@
+"""Private LAN transport. Only the client process can access its project index."""
+import datetime
+import hmac
+import http.client
+import ipaddress
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import ssl
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = Path(__file__).resolve().parent
+sys.path[:0] = [str(ROOT), str(ROOT / 'gui'), str(ROOT / 'search-packages')]
+import hybrid as h
+import semantic
+import project_service as ps
+
+PORT = 18443
+PAIR = ROOT / 'Gufo-pair.json'
+CLIENT = ROOT / 'client.json'
+CHAT = '/v1/chat/completions'
+MODELS = '/v1/models'
+EMBED = '/v1/embeddings'
+PROFILE = '/v1/gufo/catalog'
+SEARCH = '/v1/gufo/search'
+PROJECT = '/v1/gufo/project'
+
+
+def address(host):
+    ip = ipaddress.IPv4Address(host)
+    if not any(ip in ipaddress.ip_network(net) for net in
+               ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1/32']):
+        raise ValueError('Choose a private IPv4 address.')
+    return str(ip)
+
+
+def pair(host):
+    sys.path.insert(0,str(ROOT / 'tls-packages'))
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization as ser
+    from cryptography.hazmat.primitives.asymmetric import ec
+    host = address(host)
+    with socket.socket() as test:
+        test.bind((host, PORT))
+    private = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'Gufo LAN')])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(private.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(minutes=5))
+            .not_valid_after(now + datetime.timedelta(days=365))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address(host))]), False)
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), True)
+            .sign(private, hashes.SHA256()))
+    from suite_links import atomic
+    atomic(ROOT / 'lan.key', private.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8,
+                                                  ser.NoEncryption()).decode())
+    data = dict(host=host, cert=cert.public_bytes(ser.Encoding.PEM).decode(),
+                token=secrets.token_urlsafe(48))
+    h.write(PAIR, data)
+    return data
+
+
+class Remote:
+    def __init__(self, data):
+        self.host = address(data['host'])
+        self.token = data['token']
+        if not re.fullmatch('[a-zA-Z0-9_-]{64}', self.token):
+            raise ValueError('Invalid pairing file')
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.ctx.load_verify_locations(cadata=data['cert'])
+        self.cert = ssl.PEM_cert_to_DER_cert(data['cert'])
+
+    def connect(self, timeout=15):
+        conn = http.client.HTTPSConnection(self.host, PORT, context=self.ctx, timeout=min(10, timeout))
+        conn.connect()
+        if conn.sock.getpeercert(binary_form=True) != self.cert:
+            conn.close()
+            raise ValueError('Server certificate changed')
+        conn.sock.settimeout(timeout)
+        return conn
+
+    def request(self, route, data=None, timeout=15):
+        conn = self.connect(timeout)
+        try:
+            conn.request('POST' if data else 'GET', route, json.dumps(data) if data else None,
+                         {'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json'})
+            res = conn.getresponse()
+            if res.status != 200:
+                raise RuntimeError(f'Gufo server HTTP {res.status} for {route}')
+            return json.loads(res.read(4_000_000))
+        finally:
+            conn.close()
+
+
+class RemoteEncoder:
+    proc = None
+    def __init__(self, remote):
+        self.remote = remote
+        self.ready = threading.Event()
+
+    def running(self):
+        return self.ready.is_set()
+
+    def close(self):
+        self.ready.clear()
+
+    def ensure(self, manager, check):
+        check()
+        self.ready.set()
+
+    def embed(self, texts, timeout=180):
+        data = self.remote.request(EMBED, dict(input=texts, revision=semantic.REVISION), timeout)
+        vectors = data['vectors']
+        if (data.get('revision') != semantic.REVISION or len(vectors) != len(texts)
+                or any(len(v) != semantic.DIM or not all(math.isfinite(x) for x in v)
+                       or not .99 < math.hypot(*v) < 1.01 for v in vectors)):
+            raise ValueError('Invalid remote embedding')
+        return vectors
+
+
+class ClientIndex(ps.Service):
+    def allowed(self, root):
+        return super().allowed(root) and str(root).casefold() in self.manager.roots
+
+    def busy(self, foreground=False):
+        return ''
+
+    def measuring(self):
+        return False
+
+
+class Network(ThreadingHTTPServer):
+    allow_reuse_address = False
+    def __init__(self, host, port, token, *, remote=None, index=None, context=None, catalog=None,
+                 api_key=None, gateway=18090):
+        self.remote, self.index, self.ctx = remote, index, context
+        self.token, self.catalog, self.api_key, self.gateway = token, catalog, api_key, gateway
+        self.slots = threading.BoundedSemaphore(16)
+        super().__init__((host, port), Handler)
+
+    def process_request(self, sock, addr):
+        if not self.slots.acquire(False):
+            sock.close()
+            return
+        try:
+            super().process_request(sock, addr)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, sock, addr):
+        try:
+            sock.settimeout(12)
+            if self.ctx:
+                sock = self.ctx.wrap_socket(sock, server_side=True)
+            super().process_request_thread(sock, addr)
+        except OSError:
+            sock.close()
+        finally:
+            self.slots.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, value):
+        raw = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(raw)
+
+    def forward(self, body):
+        s = self.server
+        conn = (s.remote.connect(43200) if s.remote else
+                http.client.HTTPConnection('127.0.0.1', s.gateway, timeout=43200))
+        try:
+            headers = {'Authorization': 'Bearer ' + (s.remote.token if s.remote else s.api_key),
+                       'Content-Type': 'application/json', 'User-Agent': 'OpenCode Gufo'}
+            progress = self.headers.get('X-Gufo-Progress', '')
+            if re.fullmatch('(primary|compaction|decision)/[012]', progress):
+                headers['X-Gufo-Progress'] = progress
+            conn.request(self.command, self.path, body, headers)
+            res = conn.getresponse()
+            self.connection.settimeout(300)
+            self.send_response(res.status)
+            self.send_header('Content-Type', res.getheader('Content-Type', 'application/json'))
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.sent = True
+            while block := res.read1(65536):
+                self.wfile.write(block)
+        finally:
+            conn.close()
+
+    def do_GET(self):
+        s = self.server
+        local_search = s.remote and self.path in (PROJECT, SEARCH)
+        expected = s.index.token if local_search else s.token
+        if self.headers.get('Origin') or not hmac.compare_digest(
+                self.headers.get('Authorization', '').encode(), ('Bearer ' + expected).encode()):
+            return self.reply(401, {'error': 'Unauthorized'})
+        try:
+            if s.remote and self.path == '/stop' and self.command == 'POST':
+                threading.Thread(target=s.shutdown, daemon=True).start()
+                return self.reply(200, {'stopped': True})
+            if self.path == MODELS and self.command == 'GET':
+                return self.forward(None)
+            if not s.remote and self.path == PROFILE and self.command == 'GET':
+                return self.reply(200, s.catalog())
+            if self.command != 'POST' or self.path not in ((CHAT, SEARCH, PROJECT) if s.remote else (CHAT, EMBED)):
+                return self.reply(404, {'error': 'Route not available'})
+            size = int(self.headers.get('Content-Length', '0'))
+            if self.headers.get('Transfer-Encoding') or not 0 < size <= (64 << 20 if self.path == CHAT else 512 << 10):
+                return self.reply(413, {'error': 'Invalid length'})
+            body = self.rfile.read(size)
+            if len(body) != size:
+                return
+            if self.path == CHAT:
+                return self.forward(body)
+            data = json.loads(body)
+            if not isinstance(data, dict):
+                raise ValueError()
+            if local_search:
+                if self.path == PROJECT:
+                    return self.reply(200, s.index.lease(data))
+                return self.reply(200, s.index.retrieve(data['query'], data['root'], data['lease'],
+                                                        automatic=data.get('prefetch') is True))
+            texts = data['input']
+            if (data['revision'] != semantic.REVISION or not isinstance(texts, list)
+                    or not 1 <= len(texts) <= 4 or any(not isinstance(t, str) or not 0 < len(t) <= 32768 for t in texts)):
+                raise ValueError()
+            with s.index.io:
+                s.index.remote_until = time.monotonic() + 180
+                s.index.encoder.ensure(s.index.manager, lambda: None)
+                vectors = s.index.encoder.embed(texts)
+            return self.reply(200, dict(vectors=vectors, revision=semantic.REVISION))
+        except (KeyError, TypeError, ValueError):
+            if not getattr(self, 'sent', False):
+                self.reply(400, {'error': 'Invalid input or unavailable index'})
+        except (RuntimeError, OSError, http.client.HTTPException):
+            if not getattr(self, 'sent', False):
+                self.reply(503, {'error': 'Gufo service unavailable'})
+
+    do_HEAD = do_POST = do_GET
+
+
+def serve(index, catalog, api_key):
+    data = h.read(PAIR)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    from suite_links import atomic
+    atomic(ROOT / 'lan.crt', data['cert'])
+    ctx.load_cert_chain(ROOT / 'lan.crt', ROOT / 'lan.key')
+    web = Network(address(data['host']), PORT, data['token'], index=index, catalog=catalog,
+                  context=ctx, api_key=api_key)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    return web
+def catalog():
+    import presets
+    doc = presets.load_document(ROOT / 'launcher-coding.json')
+    result = {}
+    for p in doc['presets']:
+        v = presets.resolved_settings(doc, p['id'])
+        if Path(v['model']).is_file():
+            result[v['served_model_name']] = [v['context'], v['max_tokens'], h.accepts_images(v)]
+    return dict(models=result, revision=semantic.REVISION)
+
+
+def sync(app, remote):
+    info = remote.request(PROFILE)
+    if info.get('revision') != semantic.REVISION:
+        raise ValueError('Install matching server and client versions.')
+    rows = info['models']
+    if not rows:
+        raise ValueError('Start Gufo with at least one installed model on the server.')
+    for name, (ctx, out, vision) in rows.items():
+        if (not re.fullmatch('[a-zA-Z0-9._-]{1,180}', name) or type(ctx) is not int or
+                type(out) is not int or type(vision) is not bool):
+            raise ValueError('Invalid model metadata')
+    first = next(iter(rows))
+    app.write_profile(first, 18090, *rows[first], folder=app.suite_links.CONFIG, remote_rows=rows)
+    print(f'OpenCode: {len(rows)} models, {sum(m[2] for m in rows.values())} Vision', flush=True)
+
+
+def client(app, configure=False):
+    from types import SimpleNamespace
+    data = h.read(CLIENT)
+    remote = Remote(data)
+    if configure:
+        app.suite_links.migrate_plugins()
+        sync(app, remote)
+        status = ps.register()
+        print(status)
+        if not ps.PLUGIN.is_file() or json.dumps(str(ROOT / 'search-session.key')) not in ps.PLUGIN.read_text('utf8'):
+            raise RuntimeError('OpenCode plugin conflict. Back up the existing Gufo plugins and retry with Client.cmd.')
+        return
+    if ps.listening(18090):
+        return
+    manager = SimpleNamespace(roots={str(Path(p)).casefold() for p in data['projects']})
+    index = ClientIndex(manager, encoder=RemoteEncoder(remote))
+    web = Network('127.0.0.1', 18090, app.local_key(), remote=remote, index=index)
+    try:
+        app.suite_links.atomic(ROOT / 'search-session.key', index.token)
+        print('Gufo Client running. Close this window to stop.', flush=True)
+        web.serve_forever()
+    finally:
+        index.shutdown()
+        web.server_close()
+
+
+def configure_server():
+    hosts = sorted({v[4][0] for v in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)})
+    print('Local addresses:', ', '.join(hosts))
+    host = input('Private LAN IPv4 for HTTPS (Enter = local only): ').strip()
+    if not host:
+        if PAIR.exists() and input('Disable existing LAN pairing? [y/N] ').strip().lower() in ('y','s'):
+            PAIR.unlink()
+        return
+    pair(host)
+    print('Transfer privately to your client:', PAIR)
+    print('Keep lan.key on the server. Pairing is valid for one year.')
+    client_ip = input('Client IPv4 to allow TCP 18443 on Private networks (requires UAC, Enter = manual firewall): ').strip()
+    if client_ip:
+        import subprocess
+        env = dict(os.environ, GUFO_SERVER=host, GUFO_CLIENT=address(client_ip))
+        command = '''
+$ErrorActionPreference='Stop'
+$script=Join-Path (Get-Location) 'Firewall.ps1'
+$argsList='-NoProfile -File "'+$script+'" -Server '+$env:GUFO_SERVER+' -Client '+$env:GUFO_CLIENT
+$p=Start-Process powershell.exe -ArgumentList $argsList -Verb RunAs -WindowStyle Hidden -Wait -PassThru
+exit $p.ExitCode
+'''
+        result = subprocess.run(['powershell.exe','-NoProfile','-Command',command], cwd=ROOT, env=env)
+        if result.returncode:
+            print('Firewall setup failed. Allow TCP 18443 manually for this client on Private networks.')
+    else:
+        print('Allow inbound TCP 18443 for the client on a Private network if needed.')
+    input('Press Enter to continue setup.')
+
+
+def configure_client(app, filename):
+    data = h.read(Path(filename.strip().strip('"')))
+    remote = Remote(data)
+    remote.request(PROFILE)
+    roots = h.read(CLIENT)['projects'] if CLIENT.exists() and h.read(CLIENT)['cert'] == data['cert'] else []
+    print('NPU indexing sends eligible source excerpts and relative filenames to', remote.host)
+    print('Current projects:', roots)
+    print('Enter a project folder to authorize it. Type CLEAR to remove all. Enter finishes.')
+    while True:
+        folder = input('Project > ').strip().strip('"')
+        if not folder:
+            break
+        if folder == 'CLEAR':
+            roots.clear()
+            continue
+        path, _ = semantic.config(folder)
+        if str(path) not in roots:
+            roots.append(str(path))
+    h.write(CLIENT, dict(host=remote.host, cert=data['cert'], token=remote.token, projects=roots))
+    client(app, True)
+
+
+if __name__ == '__main__':
+    import runpy
+    from types import SimpleNamespace
+    app = SimpleNamespace(**runpy.run_path(str(ROOT / 'gufo-coding.py'), run_name='gufo_setup'))
+    if sys.argv[1] == 'stop':
+        if ps.listening(18090):
+            conn = http.client.HTTPConnection('127.0.0.1', 18090, timeout=5)
+            conn.request('POST','/stop',headers={'Authorization':'Bearer '+app.local_key()})
+            if conn.getresponse().status != 200:raise SystemExit('Unable to stop Gufo Client')
+            conn.close()
+            time.sleep(1)
+        sys.exit(0)
+    if ps.listening(18090):
+        raise SystemExit('Close Gufo before changing configuration.')
+    for folder in ('cache', 'rollback', 'opencode'):
+        (ROOT / folder).mkdir(exist_ok=True)
+    if not ps.OPTIONS.exists():
+        h.write(ps.OPTIONS, dict(auto=True, prefetch=True, disabled=[], root='', max_files=1500,
+                                 max_chunks=5000, top_k=5))
+    if sys.argv[1] == 'server':
+        configure_server()
+    else:
+        filename = sys.argv[2] if len(sys.argv)>2 else input('Path to Gufo-pair.json (Enter to reuse): ')
+        configure_client(app, filename or str(CLIENT))

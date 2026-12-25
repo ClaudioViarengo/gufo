@@ -16,7 +16,7 @@ def check():
     for filename,digest in manifest.items():
         p=(HERE/filename).resolve(strict=True)
         if not p.is_relative_to(HERE) or not p.is_file() or sha(p)!=digest:raise ValueError('File check failed: '+filename)
-    if manifest.get('runtime.zip')!=RUNTIME:raise ValueError('Unknown Gufo runtime')
+    if 'client-only' not in manifest and manifest.get('runtime.zip')!=RUNTIME:raise ValueError('Unknown Gufo runtime')
     return manifest
 def extract(archive,dest):
     with zipfile.ZipFile(archive) as z:
@@ -24,7 +24,7 @@ def extract(archive,dest):
             if m.is_dir() or m.filename.lower().endswith('.exe'):continue
             if not (dest/m.filename).resolve().is_relative_to(dest.resolve()):raise ValueError('Invalid runtime archive')
             z.extract(m,dest)
-def shortcut(root):
+def shortcut(root, client):
     # Arguments are passed as data. No user-controlled script interpolation.
     env=dict(os.environ,GUFO_DIR=str(root))
     code="""$ErrorActionPreference='Stop'
@@ -38,21 +38,36 @@ $lnk.Arguments='-B -X utf8 "'+(Join-Path $root 'gufo-coding.py')+'"'
 $lnk.WorkingDirectory=$root
 $lnk.Description='Gufo EVO-X3 Hybrid'
 $lnk.Save()"""
+    if client:code=code.replace('Gufo Suite.lnk','Gufo Client.lnk')
     subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',code],check=True,env=env)
 def run():
     ap=argparse.ArgumentParser()
     ap.add_argument('--check',action='store_true')
     ap.add_argument('--staging',type=Path,help='Isolated verification only. Does not launch, integrate or create shortcuts.')
     ap.add_argument('--model',choices=['skip',*json.loads((APP/'catalog.json').read_bytes())])
+    ap.add_argument('--mode',choices=['server','client'])
+    ap.add_argument('--pair',type=Path)
     args=ap.parse_args()
     print('Gufo Suite • checking files',flush=True)
     manifest=check()
     if args.check:return
     if args.staging and args.model:ap.error('Use --model only for a normal installation')
-    root=(args.staging or DEST).resolve()
+    mode=args.mode
+    if not mode:
+        if 'client-only' in manifest or args.pair:mode='client'
+        elif args.staging or args.model:mode='server'
+        else:
+            print('1  Server | local models, GPU, NPU and optional HTTPS access')
+            print('2  Client | OpenCode and local project index, remote inference and NPU')
+            while not mode:mode={'1':'server','2':'client'}.get(input('Choose 1 or 2 > ').strip())
+    client=mode=='client'
+    if (client and args.model) or (not client and ('client-only' in manifest or args.pair)):
+        ap.error('Incompatible installer options')
+    dest=DEST.with_name('Gufo Client') if client else DEST
+    root=(args.staging or dest).resolve()
     if args.staging and (root.exists() or root==DEST.resolve()):raise ValueError('Select a new staging folder')
     if not args.staging:
-        for port in (18090,18080,18187):
+        for port in ((18090,) if client else (18090,18080,18187)):
             with closing(socket.socket()) as sock:
                 sock.settimeout(.3)
                 if sock.connect_ex(('127.0.0.1',port))==0:
@@ -64,27 +79,33 @@ def run():
                           json.loads(prior.read_bytes()).get('product')!='gufo-evox3-suite'):
         raise ValueError('Existing folder is not managed by Gufo Suite')
     if root.is_symlink() or (hasattr(root,'is_junction') and root.is_junction()):raise ValueError('Linked installation folder')
-    if shutil.disk_usage(root.parent).free<3000000000:raise OSError('At least 3 GB free space required')
+    if shutil.disk_usage(root.parent).free<(600000000 if client else 3000000000):raise OSError('Not enough disk space')
     choice=args.model
-    if not args.staging and not choice:
+    if client and not args.staging:
+        pairing=args.pair or Path(input('Path to Gufo-pair.json from the server > ').strip().strip('"'))
+        pairing=pairing.resolve(strict=True)
+        if not pairing.is_file():raise ValueError('Select the server pairing file')
+    if not client and not args.staging and not choice:
         sys.path.insert(0,str(APP))
         from select_model import choose
         choice=choose()
     pending=root.with_name(root.name+'.install-'+uuid.uuid4().hex)
     pending.mkdir()
-    print('Installing the Windows GPU and NPU runtime',flush=True)
+    print('Installing Gufo '+mode,flush=True)
     backup=None
     moved=[]
     try:
         for name,digest in manifest.items():
             if not name.startswith('app/'):continue
             part=Path(name).relative_to('app')
+            if client and part.parts[0] in ('bin','Banco','tls-packages','Models.cmd','Server.cmd','Firewall.ps1','Gufo Suite.cmd'):continue
+            if not client and part.name in ('Client.cmd','Stop-Client.cmd'):continue
             dst=pending/part
             dst.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(APP/part,dst)
             if sha(dst)!=digest:raise OSError('Copy check failed: '+name)
-        extract(HERE/'runtime.zip',pending/'runtime')
-        if not (pending/'runtime/npu/bfpgemm/bfpgemm_dispatch.dll').exists():raise RuntimeError('Incomplete runtime')
+        if not client:extract(HERE/'runtime.zip',pending/'runtime')
+        if not client and not (pending/'runtime/npu/bfpgemm/bfpgemm_dispatch.dll').exists():raise RuntimeError('Incomplete runtime')
         if root.exists():
             backup=root.with_name(root.name+'.rollback-'+time.strftime('%Y%m%d-%H%M%S'))
             if backup.exists():raise FileExistsError(backup)
@@ -101,7 +122,7 @@ def run():
                 if not to.exists() and src.suffix not in ('.py','.pyc','.cmd','.lock','.exe','.dll'):
                     to.parent.mkdir(exist_ok=True,parents=True)
                     shutil.copy2(src,to)
-            for name in ['launcher-coding.json','hybrid.json','progetto.json','client-api.key','turbo/mode.txt','turbo/model.txt','turbo/tbrill-model.txt']:
+            for name in ['Gufo-pair.json','lan.key','client.json','launcher-coding.json','hybrid.json','progetto.json','client-api.key','turbo/mode.txt','turbo/model.txt','turbo/tbrill-model.txt']:
                 if (backup/name).is_file():shutil.copy2(backup/name,pending/name)
         pending.rename(root)
     except Exception:
@@ -114,14 +135,18 @@ def run():
     print('Installed:',root,flush=True)
     if args.staging:return
     if backup:print('Previous binaries:',backup)
-    shortcut(root)
-    if choice!='skip':
+    if client:
+        subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'lan.py','client',pairing],cwd=root,check=True)
+    elif not args.model:
+        subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'lan.py','server'],cwd=root,check=True)
+    shortcut(root,client)
+    if not client and choice!='skip':
         try:
             subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'select_model.py','--model',choice],cwd=root,check=True)
         except subprocess.CalledProcessError:
             print('Suite installed. Resume the model download with',root/'Models.cmd',flush=True)
             raise SystemExit(2)
-    os.environ['GUFO_INSTALL_NPU']='1'
+    if not client:os.environ['GUFO_INSTALL_NPU']='1'
     subprocess.Popen([root/PY/'pythonw.exe','-B','-X','utf8',root/'gufo-coding.py'],cwd=root,creationflags=subprocess.CREATE_NO_WINDOW)
 
 if __name__=='__main__':run()
