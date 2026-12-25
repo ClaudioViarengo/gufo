@@ -24,29 +24,33 @@ namespace {
 struct CommittedPages {
   void* data{};
   int pin{-1};
+  bool registered{};
   explicit operator bool() const { return data != nullptr; }
 };
 
-// Ordinary anonymous pages, then registered with the GPU. The platform leaf
+// Ordinary anonymous pages, optionally mapped to the GPU. The platform leaf
 // commits, opts out of THP and populates; registration stays here.
-CommittedPages CommitPages(std::size_t bytes) {
+CommittedPages CommitPages(std::size_t bytes, bool map) {
   void* data = platform::CommitZeroedPages(bytes);
   if (data == nullptr)
     return {};
+  if (!map)
+    return {data, -1, false};
   const int pin = platform::PinHostPages(data, bytes);
   if (hipHostRegister(data, bytes, hipHostRegisterDefault) != hipSuccess) {
     platform::UnpinHostPages(pin);
     platform::ReleaseCommittedPages(data, bytes);
     return {};
   }
-  return {data, pin};
+  return {data, pin, true};
 }
 bool HeapFree(std::size_t& free_bytes) {
   std::size_t total_bytes = 0;
   return mem::MemGetInfo(&free_bytes, &total_bytes) == hipSuccess;
 }
 void ReleasePages(CommittedPages pages, std::size_t bytes) {
-  (void)hipHostUnregister(pages.data);
+  if (pages.registered)
+    (void)hipHostUnregister(pages.data);
   platform::UnpinHostPages(pages.pin);
   platform::ReleaseCommittedPages(pages.data, bytes);
 }
@@ -69,6 +73,10 @@ struct BackingState : std::enable_shared_from_this<BackingState> {
       std::numeric_limits<std::size_t>::max()};
   cache::ResourceLedger* ledger{};
   std::function<bool(std::size_t)> admit_segment;
+  std::function<bool(std::size_t)> register_segment;
+  CommittedPages CommitSegment(std::size_t bytes) const {
+    return CommitPages(bytes, !register_segment || register_segment(bytes));
+  }
   std::function<bool(std::size_t, std::size_t, std::size_t)> keep_segment;
   std::mutex growth;
   std::atomic<bool> growing_ahead{};
@@ -188,7 +196,7 @@ struct BackingState : std::enable_shared_from_this<BackingState> {
     if (keep_segment && !HeapFree(heap_before))
       return false;
     auto& data = segments[first / segment_blocks];
-    data = CommitPages(count * block_bytes);
+    data = CommitSegment(count * block_bytes);
     if (!data)
       return false;
     if (keep_segment &&
@@ -244,7 +252,7 @@ struct BackingState : std::enable_shared_from_this<BackingState> {
       std::size_t heap_before = 0, heap_after = 0;
       if (keep_segment && !HeapFree(heap_before))
         return false;
-      auto data = CommitPages(bytes);
+      auto data = CommitSegment(bytes);
       if (!data)
         return false;
       if (keep_segment && !(HeapFree(heap_after) &&
@@ -535,6 +543,7 @@ CommittedBackingPool::CommittedBackingPool(cache::ResourceLedger& ledger,
           (count + state->segment_blocks - 1) / state->segment_blocks + 1);
   state->ledger = &ledger;
   state->admit_segment = std::move(config.admit_segment);
+  state->register_segment = std::move(config.register_segment);
   state->keep_segment = std::move(config.keep_segment);
   if (config.lendable && config.segment_bytes && count &&
       config.lendable->page_bytes() % config.block_bytes == 0 &&
@@ -572,7 +581,7 @@ CommittedBackingPool::CommittedBackingPool(cache::ResourceLedger& ledger,
           cache::ResourceCategory::kBackingFree, config.block_bytes));
     auto& data = state->segments[0];
     try {
-      data = detail::CommitPages(count * config.block_bytes);
+      data = state->CommitSegment(count * config.block_bytes);
       if (!data)
         throw std::runtime_error("cannot commit pinned cache backing");
       for (std::size_t i = 0; i < count; ++i)
@@ -609,8 +618,11 @@ bool CommittedBackingPool::CanFit(
   }
   // Read the committed frontier first. Concurrent growth can then only
   // overestimate available space, leaving final admission to TryAcquire.
-  const auto growable =
-      state_->capacity - state_->committed.load(std::memory_order_acquire);
+  // Surrendered blocks are reserved in the ledger, not free. Grow can
+  // recommit them before extending the frontier, subject to admission.
+  const auto frontier = state_->committed.load(std::memory_order_acquire);
+  const auto holes = SurrenderedBytes() / state_->block_bytes;
+  const auto growable = state_->capacity - frontier + std::min(frontier, holes);
   // Payloads kept outside the pool hold budget the pool cannot grow into.
   const auto held = held_bytes ? 1 + (held_bytes - 1) / state_->block_bytes : 0;
   const auto uncommitted = growable - std::min(growable, held);

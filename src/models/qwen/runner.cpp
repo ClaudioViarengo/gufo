@@ -2,6 +2,8 @@
 
 #if defined(ENGINE_ENABLE_HIP)
 
+#include <hip/hip_runtime.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -9,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <gufo/ext/experimental/hybrid.hpp>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1515,6 +1518,8 @@ std::optional<std::uint32_t> FitVerifierRows(
       });
 }
 
+#include "coder.inc"
+
 std::shared_ptr<ext::TextModelRunner> CreateQwenTextRunner(
     std::shared_ptr<const hip::QwenGpuModel> model, std::uint32_t max_context,
     std::shared_ptr<const hip::QwenDFlashGpuModel> dflash_model,
@@ -1540,6 +1545,15 @@ std::shared_ptr<ext::TextModelRunner> CreateQwenTextRunner(
       return nullptr;
     }
     reader = std::shared_ptr<const core::GgufReader>(std::move(reader_owner));
+  }
+  if (reader->GetMetadataString("general.architecture") == "qwen3moe") {
+    try {
+      return std::make_shared<coder::Runner>(*reader, options);
+    } catch (const std::exception& e) {
+      if (error)
+        *error = e.what();
+      return nullptr;
+    }
   }
   std::shared_ptr<models::qwen::vision::Encoder> vision;
   try {

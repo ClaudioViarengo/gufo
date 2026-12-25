@@ -408,3 +408,11 @@ in `cache-concurrency`. Optimization is tracked in
 binaries and every observation. The earlier cold-prefill versus
 decoded-history vision difference remains unqualified; the wide prefill route
 restored by `dabc85cf` is retained.
+
+## Local Windows Q6_K, 2026-12-24
+
+The short fused Q8_1 route did not materialize the BF16 scratch input.
+Recomputing the first recurrent gate input from the hidden state restored
+non-empty output in all three image trials. All nine text checks passed.
+The image code was wrong on all three attempts even with the X2 reference.
+The NPU path remains experimental. [Evidence](artifacts/evo-x3-windows-q6.json).

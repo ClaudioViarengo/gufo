@@ -25,6 +25,7 @@
 #include "src/formats/gguf/cpp/gguf_reader.hpp"
 #include "src/runtime/logging/logging.hpp"
 #include "src/runtime/model/prompt_too_long.hpp"
+#include "src/serving/text/context_retry.hpp"
 #include "src/serving/text/text_generation_scheduler.hpp"
 #include "src/serving/text/text_model_runner.hpp"
 #if defined(GUFO_HAS_TP2)
@@ -929,6 +930,45 @@ bool InferenceBackend::load(const std::string& model_path, std::string* error,
     return false;
   }
   report(0.05, "Loading weights");
+  // Single-session Windows launcher. Keep the server process, model and
+  // request settings stable while the provider retries smaller contexts.
+#if defined(_WIN32)
+  if (session_count == 1
+#if defined(GUFO_HAS_TP2)
+      && !impl_->tp_pair
+#endif
+  ) {
+    std::string diagnostic;
+    auto attempt = [&](std::uint32_t limit, std::uint32_t& actual,
+                       std::string& failure) {
+      options.max_context = limit;
+      try {
+        auto candidate = provider->create(options, &failure);
+        if (!candidate)
+          return false;
+        actual = candidate->Descriptor().max_context;
+        report(0.9, "Preparing sessions and cache");
+        return load(std::move(candidate), &failure, session_count,
+                    scheduler_policy, disk_cache_config, ram_cache_config,
+                    options.lora);
+      } catch (const std::bad_alloc&) {
+        failure = "out of host memory while creating text session";
+        return false;
+      }
+    };
+    auto retry = [&](std::uint32_t before, std::uint32_t after) {
+      Logger::Info("loader",
+                   "event=context_retry reason=memory previous_tokens=" +
+                       std::to_string(before) +
+                       " next_tokens=" + std::to_string(after));
+      report(0.05, "Retrying with a smaller context");
+    };
+    if (context_retry::Load(max_context, diagnostic, attempt, retry))
+      return true;
+    SetError(error, std::move(diagnostic));
+    return false;
+  }
+#endif
   std::shared_ptr<ext::TextModelRunner> runner;
 #if defined(GUFO_HAS_TP2)
   if (impl_->tp_pair != nullptr) {

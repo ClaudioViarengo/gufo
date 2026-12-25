@@ -27,7 +27,12 @@ constexpr std::size_t kPage = 4096;
 // Next-chunk prefetch hides later gathers behind the current transformer
 // pass, but a prefill's first chunk waits for its own gather. Readers block
 // in `pread`, so the pool sets that gather's queue depth.
+// Windows uses cached file reads. Keep one reader per core on the 8060S host.
+#if defined(_WIN32)
+constexpr std::size_t kWorkers = 16;
+#else
 constexpr std::size_t kWorkers = 128;
+#endif
 constexpr std::size_t kReadBatch = 8;
 constexpr std::size_t kBatchJobs = 1024;
 constexpr std::size_t kCacheBytes = 128 * 1024 * 1024;
@@ -142,12 +147,14 @@ std::unique_ptr<NgramTable> NgramTable::Open(
     platform::PlatformFile file, std::uint64_t file_offset, std::uint64_t rows,
     std::uint32_t row_dim, core::GgmlType type, std::string* error_msg,
     bool resident) {
-  const bool blocked =
-      type == core::GgmlType::kIQ4_NL || type == core::GgmlType::kQ8_0;
+  const bool blocked = type == core::GgmlType::kIQ4_NL ||
+                       type == core::GgmlType::kQ5_0 ||
+                       type == core::GgmlType::kQ8_0;
   const std::size_t block = blocked ? 32 : 1;
-  const std::size_t block_bytes = type == core::GgmlType::kIQ4_NL ? 18
-                                  : type == core::GgmlType::kQ8_0 ? 34
-                                                                  : 2;
+  const std::size_t block_bytes = type == core::GgmlType::kQ5_0     ? 22
+                                  : type == core::GgmlType::kIQ4_NL ? 18
+                                  : type == core::GgmlType::kQ8_0   ? 34
+                                                                    : 2;
   if ((!blocked && type != core::GgmlType::kBF16) || row_dim == 0 ||
       row_dim % block != 0) {
     if (error_msg != nullptr) {
@@ -384,7 +391,9 @@ void NgramTable::DecodeRow(const std::uint8_t* src, float* dst,
     decode_(src, row, dst);
     return;
   }
-  if (type_ == core::GgmlType::kIQ4_NL) {
+  if (type_ == core::GgmlType::kQ5_0) {
+    gufo::quant::DequantizeQ5_0(src, dst, row_dim_);
+  } else if (type_ == core::GgmlType::kIQ4_NL) {
     gufo::quant::DequantizeIQ4_NL(src, dst, row_dim_);
   } else if (type_ == core::GgmlType::kQ8_0) {
     gufo::quant::DequantizeQ8_0(src, dst, row_dim_);

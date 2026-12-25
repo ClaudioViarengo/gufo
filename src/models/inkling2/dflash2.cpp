@@ -1,6 +1,7 @@
 #include "src/models/inkling2/dflash2.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <gufo/ext/experimental/weight_upload.hpp>
 #include <gufo/ext/gguf_reader.hpp>
@@ -352,6 +353,8 @@ void Drafter::D2Inject(hipStream_t s, std::span<const Rows> rows) {
   for (const Mat& x : w)
     kq_kv = kq_kv && AllK({&x});
   const bool kq_fc = AllK({&D.fc});
+  static const auto* stage = std::getenv("GUFO_X3_STAGE");
+  const bool use_npu = stage && std::string_view(stage) == "dflash";
   const int chunk = D2::kInjectRows;
   // One pass: the pieces (session rows) of up to `chunk` rows in all.
   struct Piece {
@@ -365,12 +368,14 @@ void Drafter::D2Inject(hipStream_t s, std::span<const Rows> rows) {
     for (const Piece& p : ps) {
       if (kq_fc)
         d2::QuantF32(s, p.f, p.n, d2::kFeat, Kq(D, true), off);
-      else
+      if (!kq_fc || use_npu)
         q8::ToHalf(s, p.f, static_cast<std::size_t>(p.n) * kFeatureFloats,
                    D.f16 + static_cast<std::size_t>(off) * kFeatureFloats);
       off += p.n;
     }
-    Gemv(s, D, D.fc, kE, d2::kFeat, D.f16, D.c, m, kq_fc);
+    if (!use_npu || !D.hybrid.Run("dflash", s, D.fc.w, D.fc.type, D.f16, 1, D.c,
+                                  m, kE, d2::kFeat))
+      Gemv(s, D, D.fc, kE, d2::kFeat, D.f16, D.c, m, kq_fc);
     d2::RmsNorm(s, D.c, D.enc_norm, nullptr, D.c16, m, D.eps, Kq(D, kq_kv));
     // every layer's K and V of the same encoded rows, quantized once
     Gemv(s, D, 10, w, mm, kE, D.c16, y, m, kq_kv);
@@ -464,9 +469,12 @@ void Drafter::InjectPrefill16(hipStream_t s, State& st, const _Float16* feats,
         D.fc.type == static_cast<int>(GgmlType::kQ8_0)
             ? fs::DenseItemsOf(s, m, 64, D.pf_items + 1 + 3 * slots, slots)
             : items;
-    fs::GemmDenseK(s, D.fc.type, D.fc.w, kE, d2::kFeat,
-                   feats + static_cast<std::size_t>(done) * kFeatureFloats,
-                   D.pf_c, fc_items);
+    const auto* features =
+        feats + static_cast<std::size_t>(done) * kFeatureFloats;
+    if (!D.hybrid.Run("dflash", s, D.fc.w, D.fc.type, features, 1, D.pf_c, m,
+                      kE, d2::kFeat))
+      fs::GemmDenseK(s, D.fc.type, D.fc.w, kE, d2::kFeat, features, D.pf_c,
+                     fc_items);
     d2::RmsNorm(s, D.pf_c, D.enc_norm, nullptr, D.pf_c16, m, D.eps);
     for (int l = 0; l < 5; ++l) {
       const auto& Y = D.layer[l];

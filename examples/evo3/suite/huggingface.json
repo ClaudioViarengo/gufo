@@ -1,0 +1,38 @@
+{
+  "Standard": [
+    {
+      "url": "https://huggingface.co/lmstudio-community/Qwen4-35B-A3B-GGUF/resolve/bfb8d610311d828f233e15a756c7e99210ec1bf2/Qwen4-35B-A3B-Q6_K.gguf",
+      "size": 51308755424,
+      "sha": "b860432fed533a378616651e9b5da6d5c675c0de2ab0a6cfebdcf3999c42ce2b"
+    },
+    {
+      "url": "https://huggingface.co/lmstudio-community/Qwen4-35B-A3B-GGUF/resolve/bfb8d610311d828f233e15a756c7e99210ec1bf2/mmproj-Qwen4-35B-A3B-BF16.gguf",
+      "size": 902821984,
+      "sha": "af28c20c2a8a0f2f1779f0bef109178724cac9c6c257e17d2e178c217c55e26a"
+    }
+  ],
+  "Uncensored": [
+    {
+      "url": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/e2b8f44da7572a0aab765d53989773b6e73eac43/Qwen4-35B-A3B-Uncensored-AD-Q6_K-00001-of-00002.gguf",
+      "size": 32381690144,
+      "sha": "1567876b00be7705c993669d9df6244cf72d26de0f6803975e30d577c119768b"
+    },
+    {
+      "url": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/e2b8f44da7572a0aab765d53989773b6e73eac43/Qwen4-35B-A3B-Uncensored-AD-Q6_K-00002-of-00002.gguf",
+      "size": 21760487616,
+      "sha": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"
+    },
+    {
+      "url": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/e2b8f44da7572a0aab765d53989773b6e73eac43/mmproj-Qwen4-35B-A3B-F16.gguf",
+      "size": 899283104,
+      "sha": "2cbab98319622627295d8bc182e79e504e5417c868633119fe1c0037561f1855"
+    }
+  ],
+  "Fix": [
+    {
+      "url": "https://huggingface.co/LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA/resolve/7aa8b663942e660f6b672b4584799778d4dac50c/qwen4-35b-a3b-multilingual-fix.gguf",
+      "size": 18527744,
+      "sha": "b126f7b39ce909caab34ba9ab9eb5eb5d69d360bbd56f5367326f49e48979554"
+    }
+  ]
+}

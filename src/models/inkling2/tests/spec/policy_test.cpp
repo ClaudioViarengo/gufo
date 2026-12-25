@@ -38,6 +38,20 @@ int TwoRowSteps(double slow_ms, double depth, int cycles) {
 
 int main() {
   int failures = 0;
+  {
+    DraftCosts costs;
+    costs.SeedDecodeStep(32.0);
+    if (costs.Verify(1) != 32.0 || costs.Verify(2) < 41.0 ||
+        costs.Verify(2) > 42.0 || !DraftsOne(DraftCalibration{}, costs, 0.95f))
+      ++failures;
+    const auto initial = costs.Verify(2);
+    costs.ObserveVerify(2, 45.0);
+    if (costs.Verify(2) <= initial || costs.Verify(2) >= 45.0)
+      ++failures;
+    costs.SeedDecodeStep(5000.0);
+    if (costs.Verify(1) > 51.0)
+      ++failures;
+  }
   for (double slow : {300.0, 400.0, 650.0, 5000.0}) {
     // one sample moves the estimate by at most 5%: still drafting at once
     DraftCosts costs;

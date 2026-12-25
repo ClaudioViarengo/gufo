@@ -1,0 +1,74 @@
+<section id="performance-view" hidden>
+  <div class="view-head"><h1 data-i18n="Performance">Performance</h1><button id="pf-export" disabled data-i18n="Export JSON">Export JSON</button></div>
+  <div class="pf-line" id="pf-nav" role="group" aria-label="Performance">
+    <button aria-pressed="true" data-i18n="Monitor">Monitor</button><button aria-pressed="false" data-i18n="Benchmarks">Benchmarks</button><button aria-pressed="false" data-i18n="Diagnostics">Diagnostics</button><button aria-pressed="false" data-i18n="NPU search">NPU search</button>
+    <button aria-pressed="false" data-i18n="API &amp; output">API &amp; output</button>
+    <span id="pf-info"></span>
+  </div>
+  <p id="pf-error" role="alert"></p>
+  <section class="pf-pane">
+    <div class="session-metrics" id="pf-cards"></div>
+    <div class="pf-grid">
+      <article><h3 id="pf-gpu"></h3><canvas id="pf-g" height="90"></canvas><small></small></article>
+      <article><h3 id="pf-ram"></h3><canvas id="pf-r" height="90"></canvas><small id="pf-scale"></small></article>
+    </div>
+    <article><h3 data-i18n="System">System</h3><div id="pf-sys" class="facts"></div><p id="pf-sensors"></p></article>
+
+    <article><h3 data-i18n="Recent requests">Recent requests</h3><div id="pf-live"></div></article>
+  </section>
+  <section class="pf-pane" hidden>
+    <div class="view-head"><h2 id="pf-latest" data-i18n="Latest run">Latest run</h2><button id="pf-config" data-i18n="Configure benchmark">Configure benchmark</button></div>
+    <div class="table-shell" id="pf-result"></div>
+    <article><h3 data-i18n="History">History</h3><p class="hint" id="pf-comparison"></p><div id="pf-history"></div></article>
+  </section>
+  <section class="pf-pane" hidden>
+    <article><h3 data-i18n="Session">Session</h3>
+      <div id="pf-identity" class="facts"></div><ul id="pf-check"></ul>
+      <pre id="x3-events" hidden></pre>
+    </article>
+    <article><h3 data-i18n="Errors">Errors</h3><p id="pf-log"></p></article>
+    <details id="logs-details" class="fold"><summary data-i18n="Process log">Process log</summary><pre id="logs"></pre></details>
+    <p class="hint" id="settings-location"></p>
+  </section>
+  <section class="pf-pane" hidden>
+    <div class="view-head"><h2 data-i18n="Code retrieval">Code retrieval</h2><span id="pf-since" class="muted-status"></span></div>
+    <div id="pf-search-metrics" class="session-metrics"></div>
+    <article>
+      <h3 data-i18n="Lookups per minute">Lookups per minute</h3>
+      <div id="pf-activity" class="activity-plot"></div>
+      <div id="pf-activity-legend"></div>
+    </article>
+    <article><h3 data-i18n="Search sources">Search sources</h3>
+      <div class="facts" id="x3-counts"></div>
+      <p class="hint" id="pf-scope"></p>
+    </article>
+    <article><h3 data-i18n="Recent lookups">Recent lookups</h3><div id="pf-retrieval"></div></article>
+  </section>
+  <section class="pf-pane" id="pf-api" hidden>
+    <div class="pf-line api-toolbar">
+      <h2 data-i18n="API requests">API requests</h2>
+      <span class="muted-status" id="api-count"></span>
+      <button id="api-latest" type="button" hidden data-i18n="Follow latest">Follow latest</button>
+      <button id="api-hold" type="button" data-i18n="Pause updates">Pause updates</button>
+    </div>
+    <p id="api-alert" role="alert" hidden></p>
+    <div class="api-inspector">
+      <div id="api-requests" role="group" aria-labelledby="api-list-title">
+        <h3 id="api-list-title" data-i18n="Recent calls">Recent calls</h3>
+        <div id="api-calls"></div>
+        <p id="api-empty" data-i18n="Waiting for the first API call.">Waiting for the first API call.</p>
+      </div>
+      <div id="api-detail">
+        <div class="pf-line"><h3 id="api-heading" data-i18n="Model output">Model output</h3>
+          <button type="button" id="api-copy" disabled data-i18n="Copy text">Copy text</button>
+        </div>
+        <div id="api-summary"></div>
+        <div class="pf-line" id="api-stats"></div>
+        <p id="api-tools" hidden></p>
+        <small id="api-cut" hidden></small>
+        <pre id="api-output" tabindex="0" aria-labelledby="api-heading" dir="auto"></pre>
+      </div>
+    </div>
+    <p class="hint" data-i18n="The last 40 calls stay in memory until Gufo restarts. Output is visible on the LAN.">The last 40 calls stay in memory until Gufo restarts. Output is visible on the LAN.</p>
+  </section>
+</section>

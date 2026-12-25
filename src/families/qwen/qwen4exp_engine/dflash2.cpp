@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <gufo/ext/experimental/hip_utils.hpp>
+#include <gufo/ext/experimental/hybrid.hpp>
 #include <gufo/ext/experimental/weight_upload.hpp>
 #include <gufo/ext/gguf_reader.hpp>
 #include <gufo/ext/platform/prefault.hpp>
@@ -56,6 +57,7 @@ struct Mat {
 }  // namespace
 
 struct Dflash2::Impl {
+  ::gufo::hybrid::Projection hybrid;
   std::unique_ptr<GgufReader> reader;
   std::unique_ptr<::gufo::hip::WeightUpload> upload;
   Target target{};
@@ -512,9 +514,11 @@ void Dflash2::Inject(hipStream_t s, State& st, const _Float16* feats,
       n > static_cast<int>(kRingRows) ? n - static_cast<int>(kRingRows) : 0;
   for (int done = skip; done < n; done += kInjectRows) {
     const int m = std::min(n - done, kInjectRows);
-    D.Gemv(s, D.fc, E, sh.feat(),
-           feats + static_cast<std::size_t>(done) * sh.feat(), D.c, m, false,
-           true);
+    const auto* src_features =
+        feats + static_cast<std::size_t>(done) * sh.feat();
+    if (!D.hybrid.Run("dflash", s, D.fc.w, D.fc.type, src_features, 1, D.c, m,
+                      E, sh.feat()))
+      D.Gemv(s, D.fc, E, sh.feat(), src_features, D.c, m, false, true);
     // the encoded rows, and their int8 copy for the K/V projections
     d2::RmsNorm(s, sh, D.c, D.enc_norm, nullptr, D.c16, m, D.eps, D.Kq());
     StoreContext(s, st, D.c16, pos0 + static_cast<std::size_t>(done), m, true);
@@ -529,9 +533,11 @@ void Dflash2::Encode(hipStream_t s, const _Float16* feats, int n,
   const int E = sh.embd;
   for (int done = 0; done < n; done += kInjectRows) {
     const int m = std::min(n - done, kInjectRows);
-    D.Gemv(s, D.fc, E, sh.feat(),
-           feats + static_cast<std::size_t>(done) * sh.feat(), D.c, m, false,
-           true);
+    const auto* src_features =
+        feats + static_cast<std::size_t>(done) * sh.feat();
+    if (!D.hybrid.Run("dflash", s, D.fc.w, D.fc.type, src_features, 1, D.c, m,
+                      E, sh.feat()))
+      D.Gemv(s, D.fc, E, sh.feat(), src_features, D.c, m, false, true);
     d2::RmsNorm(s, sh, D.c, D.enc_norm, nullptr,
                 out + static_cast<std::size_t>(done) * E, m, D.eps);
   }

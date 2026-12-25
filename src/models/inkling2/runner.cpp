@@ -409,6 +409,15 @@ public:
             std::clamp(max_draft, 0, Drafter::kMaxDraft))),
         has_drafter_(engine_->has_drafter()),
         stock_feedback_(has_drafter_) {
+    // Start the backoff comparison at the measured cost of this model.
+    // The original 20.2 ms prior underestimates Q8_0 and can suppress
+    // profitable drafts until enough plain steps have updated the EMA.
+    if (has_drafter_ && engine_->decode_step_ms() > 0) {
+      const auto ms = engine_->decode_step_ms();
+      stock_feedback_.costs_.SeedDecodeStep(ms);
+      stock_feedback_.plain_greedy_ms_ = ms;
+      stock_feedback_.plain_sampled_ms_ = ms + 0.6;
+    }
     namespace d = ::inkling2::text::dialect;
     const auto id = [&](std::string_view spelling) {
       const auto t = tok_->FindSpecial(spelling);
@@ -508,6 +517,7 @@ public:
     c.temporary_scratch_bytes = 0;
     if (vision_) {  // the encoder's weights (~0.65 GB as f16) and its workspace
                     // for a 4096-token image
+      std::lock_guard<std::mutex> lock(vision_mutex_);
       c.resident_weights_bytes =
           c.resident_weights_bytes.value_or(0) + vision_->device_bytes();
       c.temporary_scratch_bytes = c.temporary_scratch_bytes.value_or(0) +
@@ -824,8 +834,16 @@ public:
       context->vision_identity = vision_identity_;
       context->IdentifyImages();
     }
-    return g::TextPreparedPrompt{std::move(*tokens), std::move(context),
-                                 prefix};
+    // Leave room for a different final question about a long document.
+    // The optional grid may only have room for the first two checkpoints.
+    // Offer a late branch using the same grid so an existing point coalesces
+    // with it. The cache still validates the entire prefix and its budget.
+    constexpr std::size_t kGrid = 2048;
+    const auto shared = context->images.empty() && prefix >= 8 * kGrid
+                            ? (prefix - 128) / kGrid * kGrid
+                            : 0;
+    return g::TextPreparedPrompt{std::move(*tokens), std::move(context), prefix,
+                                 shared};
   }
   /// Counts without GPU work: the images are decoded for their row counts,
   /// never encoded. (The base class counts through its own PreparePrompt, which
@@ -2729,7 +2747,7 @@ std::shared_ptr<ext::TextModelRunner> CreateInkling2TextRunner(
     std::string vision_identity;
     if (!options.vision_model_path.empty()) {
       vision = std::make_unique<vision::VisionEncoder>();
-      if (!vision->Load(options.vision_model_path, &why)) {
+      if (!vision->Prepare(options.vision_model_path, &why)) {
         if (error)
           *error = "inkling2: mmproj " + options.vision_model_path + ": " + why;
         return nullptr;

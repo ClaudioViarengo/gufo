@@ -28,6 +28,8 @@ struct Format {
       return {1, 2};
     case GgmlType::kQ8_0:
       return {32, 34};
+    case GgmlType::kQ5_0:
+      return {32, 22};
     case GgmlType::kQ5_1:
       return {32, 24};
     case GgmlType::kIQ4_NL:
@@ -147,8 +149,9 @@ struct Binder {
     const std::uint64_t hc_dim = c.HcDim();
     // Q5_K / Q6_K (the model file's own MTP block) are re-encoded as Q8_0 at
     // upload, as is a BF16 down projection (UD-Q8_K_XL's MTP block).
-    const auto mixer_types = {GgmlType::kQ8_0, GgmlType::kQ5_K, GgmlType::kQ6_K,
-                              GgmlType::kBF16, GgmlType::kF16,  GgmlType::kF32};
+    const auto mixer_types = {GgmlType::kQ8_0, GgmlType::kQ4_K, GgmlType::kQ5_K,
+                              GgmlType::kQ6_K, GgmlType::kBF16, GgmlType::kF16,
+                              GgmlType::kF32};
     m.norm = Get(prefix + "_norm.weight", hc_dim, 1, 1, {GgmlType::kF32});
     // Newer converters write [down | inject] as one weight, since both read
     // the same normalized streams.
@@ -179,8 +182,9 @@ struct Binder {
     const std::string p = "blk." + std::to_string(il) + ".";
     const std::uint64_t hidden = c.hidden_size;
     const std::uint64_t hc_dim = c.HcDim();
-    const auto dense = {GgmlType::kQ8_0, GgmlType::kQ5_K, GgmlType::kQ6_K,
-                        GgmlType::kBF16, GgmlType::kF16,  GgmlType::kF32};
+    const auto dense = {GgmlType::kQ8_0, GgmlType::kQ4_K, GgmlType::kQ5_K,
+                        GgmlType::kQ6_K, GgmlType::kBF16, GgmlType::kF16,
+                        GgmlType::kF32};
     // BF16 routed experts (UD-Q8_K_XL ships them in its MTP block) are
     // re-encoded as Q8_0 at upload, in any layer.
     const auto experts = {GgmlType::kQ4_K, GgmlType::kQ5_K, GgmlType::kQ6_K,
@@ -206,8 +210,8 @@ struct Binder {
       }
       l.ssm_conv1d = Get(p + "ssm_conv1d.weight", c.ssm_conv_kernel,
                          c.SsmConvChannels(), 1, {GgmlType::kF32});
-      const auto gate_types = {GgmlType::kF32, GgmlType::kBF16,
-                               GgmlType::kQ8_0};
+      const auto gate_types = {GgmlType::kQ4_K, GgmlType::kQ6_K, GgmlType::kF32,
+                               GgmlType::kBF16, GgmlType::kQ8_0};
       if (reader.FindTensor(p + "ssm_beta_alpha.weight") != nullptr) {
         const TensorRef fused =
             Get(p + "ssm_beta_alpha.weight", hidden,
@@ -337,9 +341,10 @@ std::optional<ModelWeights> ModelWeights::Bind(const core::GgufReader& reader,
     }
     w.config.vocab_size = static_cast<std::uint32_t>(info->dimensions[1]);
   }
-  w.token_embd = b.Get("token_embd.weight", c.hidden_size, c.vocab_size, 1,
-                       {GgmlType::kQ8_0, GgmlType::kIQ4_NL, GgmlType::kQ6_K,
-                        GgmlType::kBF16, GgmlType::kF16, GgmlType::kF32});
+  w.token_embd =
+      b.Get("token_embd.weight", c.hidden_size, c.vocab_size, 1,
+            {GgmlType::kQ8_0, GgmlType::kIQ4_NL, GgmlType::kQ4_K,
+             GgmlType::kQ6_K, GgmlType::kBF16, GgmlType::kF16, GgmlType::kF32});
   w.output =
       b.Get("output.weight", c.hidden_size, c.vocab_size, 1, dense, false);
   if (w.output.empty()) {
@@ -358,7 +363,8 @@ std::optional<ModelWeights> ModelWeights::Bind(const core::GgufReader& reader,
     } else {
       w.ple_table =
           b.Get("per_layer_token_embd.weight", c.ple_head_dim, rows, 1,
-                {GgmlType::kIQ4_NL, GgmlType::kQ8_0, GgmlType::kBF16});
+                {GgmlType::kIQ4_NL, GgmlType::kQ5_0, GgmlType::kQ8_0,
+                 GgmlType::kBF16});
     }
   }
   w.layers.reserve(c.num_layers);

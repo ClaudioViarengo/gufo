@@ -13,6 +13,7 @@
 #include <exception>
 #include <functional>
 #include <gufo/ext/experimental/device_lora.hpp>
+#include <gufo/ext/experimental/hybrid.hpp>
 #include <gufo/ext/experimental/state_memory.hpp>
 #include <gufo/ext/experimental/weight_upload.hpp>
 #include <gufo/ext/platform/prefault.hpp>
@@ -172,6 +173,7 @@ struct In {
 }  // namespace
 
 struct Engine::Impl {
+  ::gufo::hybrid::Projection hybrid;
   ::gufo::hip::DeviceLoraModel lora_model;
   Engine* eng = nullptr;
   const Inkling2Config* cfg = nullptr;
@@ -1383,7 +1385,10 @@ struct Engine::Impl {
       }
     }};
     if (F.oproj) {
-      fs::GemmDense(s, D(L.attn_output), kEmbd, kQ, p_ob16, AOp, DenseItems());
+      if (!hybrid.Run("prefill", s, D(L.attn_output), 8, p_ob16, 1, AOp, T,
+                      kEmbd, kQ))
+        fs::GemmDense(s, D(L.attn_output), kEmbd, kQ, p_ob16, AOp,
+                      DenseItems());
     } else {
       G(L.attn_output, Ob, kQ, AOp, kEmbd, T);
     }
@@ -3225,6 +3230,7 @@ void Engine::CalibrateDecodePrefetch() {
   // A tie keeps the plain layout. Drop only the losing layout's graph so the
   // winning short-context graph stays ready.
   I.decode_prefetch = best[1] < best[0];
+  decode_step_ms_ = 1000.0 * std::min(best[0], best[1]);
   const int lose_key = 2048 * 128 + 1 + (I.decode_prefetch ? 0 : (1 << 29));
   if (auto it = I.graphs.find(lose_key); it != I.graphs.end()) {
     (void)hipGraphExecDestroy(it->second);

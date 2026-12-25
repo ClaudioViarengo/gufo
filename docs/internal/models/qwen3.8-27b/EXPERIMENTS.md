@@ -2,6 +2,7 @@
 
 | Experiment | Decision / qualification |
 | --- | --- |
+| Windows Q6_K gate offload, 2026-12-24 | Rejected as a default. Only the first recurrent gate uses the materialized activation. No cycle-time gain over GPU. [Evidence](artifacts/evo-x3-windows-q6.json). |
 | Text LoRA up to rank 512 with the F16 tile in passes of 64 ranks, December 12 | Retained. On 2,048 rows of the recurrent output site at rank 512 the tile took 4.21 ms against 31.49 ms for the original kernel with F16 input (hot `low_rank_bench`, gfx1151). All 64 SoloSpec rank-512 pairs use the F16 tile. See the [server runs](BENCHMARKS.md#text-lora-above-rank-64-december-12-2026). |
 | Tiled dense text LoRA prefill above rank 4, December 12 | Retained. On 2,048 rows at rank 64 the FFN down update fell from 6,296 to 1,560 µs with FP32 input and from 4,701 to 904 µs with F16 input (hot `low_rank_bench`, F16 factors, gfx1151). Rank-64 prefill fell 9.3 to 10.3% and Heretic takes the unchanged kernel. See the [paired server runs](BENCHMARKS.md#tiled-text-lora-prefill-december-12-2026). |
 | Split dense text LoRA decode above rank 4, December 12 | Retained. For one FP32 input row at rank 64, splitting the 17,408-wide FFN down reduction across 16 blocks cut hot site time from 78.13 to 9.55 µs including both launches (`low_rank_bench`, F16 factors, gfx1151). Heretic stays on the single-launch kernel. See the [paired server runs](BENCHMARKS.md#split-text-lora-decode-december-12-2026) for revisions and end-to-end timings. |

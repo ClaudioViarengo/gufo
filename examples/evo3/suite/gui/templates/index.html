@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="/static/theme.js"></script>
+  <meta name="gufo-token" content="{{ token }}">
+  <meta name="gufo-request-limits" content='{{ request_limits|tojson }}'>
+  <title>Gufo EVO-X3 Hybrid</title>
+  <link rel="icon" href="/logo.jpg">
+  <link rel="stylesheet" href="/static/style.css?v=evo2">
+  <link rel="stylesheet" href="/static/performance.css?v=release1">
+  
+  <script src="/static/app.js?v=release1" type="module"></script>
+  <script src="/static/suite.js" type="module"></script>
+  
+  
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/"><img src="/logo.jpg" alt="Gufo owl" data-i18n-alt="Gufo owl"><span>gufo <small>EVO-X3 HYBRID</small></span></a>
+      <nav class="view-nav" aria-label="Primary views" data-i18n-aria-label="Primary views">
+        <button type="button" id="nav-launcher" class="nav-tab active" aria-current="page" data-i18n="Launcher">Launcher</button>
+        <button type="button" id="nav-performance" class="nav-tab">Performance</button>
+        <button type="button" id="suite-bank" class="nav-tab" data-i18n="Test bench" hidden>Test bench</button>
+        <button type="button" id="suite-opencode" class="nav-tab" hidden>OpenCode</button>
+        <button type="button" id="suite-manage" class="nav-tab" data-i18n="Models" hidden>Models</button>
+        <button type="button" id="nav-setup" class="nav-tab" data-i18n="Setup">Setup</button>
+      </nav>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" id="setup-running-pill" class="status loading setup-pill" hidden></button>
+      <select id="language-select" aria-label="Language" data-i18n-aria-label="Language"><option value="en">English</option><option value="it">Italiano</option></select>
+      <button type="button" id="theme-toggle" class="quiet theme-toggle" aria-pressed="false" aria-label="Switch to the dark theme" data-i18n-aria-label="Switch to the dark theme">
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.3 15.6A8.9 8.9 0 0 1 8.4 3.7a8.9 8.9 0 1 0 11.9 11.9Z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.4"/><path d="M11 1.3a1 1 0 0 1 2 0v2.2a1 1 0 0 1-2 0Zm0 17a1 1 0 0 1 2 0v2.2a1 1 0 0 1-2 0ZM2.3 11a1 1 0 0 1 2.2 0v.1a1 1 0 0 1-2.2 0Zm17.2 0a1 1 0 0 1 2.2 0v.1a1 1 0 0 1-2.2 0ZM4.9 3.5a1 1 0 0 1 1.4 1.4l-1.5 1.5a1 1 0 0 1-1.4-1.4Zm13.3 13.3a1 1 0 0 1 1.4 1.4l-1.5 1.5a1 1 0 0 1-1.4-1.4ZM20.5 3.5a1 1 0 0 1 0 1.4l-1.5 1.5a1 1 0 1 1-1.4-1.4l1.5-1.5a1 1 0 0 1 1.4 0ZM7.2 16.8a1 1 0 0 1 0 1.4l-1.5 1.5a1 1 0 0 1-1.4-1.4l1.5-1.5a1 1 0 0 1 1.4 0Z"/></svg>
+      </button>
+      <button type="button" id="exit-button" class="quiet" data-i18n="Exit" data-i18n-title="Close server and launcher" title="Close server and launcher">Exit</button>
+    </div>
+  </header>
+  <dialog id="suite-dialog" aria-labelledby="suite-title">
+    <div class="view-head"><h2 id="suite-title" data-i18n="Model library">Model library</h2>
+      <button id="suite-close" type="button" data-i18n="Close">Close</button></div>
+    <p id="suite-info" role="status"></p>
+    <div class="suite-actions">
+      <button data-suite="models" data-i18n="Open models folder">Open models folder</button>
+      <button data-suite="scan" data-i18n="Rescan models">Rescan models</button>
+    </div>
+    <p data-i18n="The suite checks local GGUF files first. Missing weights are downloaded from Hugging Face.">The suite checks local GGUF files first. Missing weights are downloaded from Hugging Face.</p>
+    <div class="suite-actions">
+      <button data-suite="standard">Qwen4 Standard Q6_K</button>
+      <button data-suite="uncensored">Qwen4 Uncensored Q6_K</button>
+      <button data-suite="embedding">EmbeddingGemma 2 · NPU</button>
+    </div>
+    <p id="suite-error" role="alert"></p>
+  </dialog>
+  <main>
+    <div id="launcher-view">
+    <h1 class="visually-hidden" data-i18n="Model server">Model server</h1>
+    <section id="install-banner" class="install-banner" hidden aria-labelledby="install-banner-title">
+      <div class="install-banner-copy">
+        <strong id="install-banner-title" data-i18n="Gufo engine is not installed yet.">Gufo engine is not installed yet.</strong>
+        <p class="hint" data-i18n="Install the official Gufo engine (or a custom GitHub fork) in the Setup view before launching models.">Install the official Gufo engine (or a custom GitHub fork) in the Setup view before launching models.</p>
+      </div>
+      <button type="button" id="install-banner-button" class="primary" data-i18n="Install Gufo">Install Gufo</button>
+    </section>
+    <div id="notice" class="notice" role="alert" hidden></div>
+    <form id="settings-form">
+      {% include "presets.html" %}
+<div class="settings-split">
+  <section class="model-section" aria-labelledby="devices-heading">
+    <div class="section-head"><h2 id="devices-heading"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><span  data-i18n="Acceleration">Acceleration</span></h2><span id="active-device" class="muted-status"></span></div>
+    <div class="device-fields">
+      <div class="config-row"><div><label for="x3-mode" data-i18n="NPU workload">NPU workload</label><small class="field-status" id="x3-mode-state"></small></div>
+        <select id="x3-mode" disabled aria-describedby="x3-mode-state"><option data-i18n="Checking…">Checking…</option></select></div>
+      <div class="config-row"><div><label for="speculative" data-i18n="Speculative decoding">Speculative decoding</label><small id="draft-state" class="field-status"></small></div><select id="speculative" name="speculative"></select></div>
+      <div class="config-row" id="tb-row" hidden><label for="tb-mode" data-i18n="Turbo Brilliance">Turbo Brilliance</label><select id="tb-mode"></select></div>
+      <div class="config-row" id="vision-timer"><label for="evo-idle" data-i18n="Vision idle timeout">Vision idle timeout</label><div class="unit-field"><input id="evo-idle" form="service-settings" type="number" min="5" max="3600" step="1" disabled><span>s</span></div></div>
+    </div>
+    <div id="device-feedback" class="hint" role="status"></div>
+  </section>
+  <section class="model-section" aria-labelledby="limits-heading">
+    <div class="section-head"><h2 id="limits-heading"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h8m4 0h4M4 12h3m4 0h9M4 18h10m4 0h2"/><circle cx="14" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg><span  data-i18n="Generation">Generation</span></h2></div>
+    <div class="field-grid generation-grid"><div><label for="context" data-i18n="Context window">Context window</label><input id="context" name="context" type="number" min="0" max="4294967295" step="1" required><small class="hint" data-i18n="Tokens · 0 for model default">Tokens · 0 for model default</small></div><div><label for="max_tokens" data-i18n="Output limit">Output limit</label><input id="max_tokens" name="max_tokens" type="number" min="-1" max="4294967295" step="1" required><small class="hint" data-i18n="Tokens · −1 for unlimited">Tokens · −1 for unlimited</small></div><div><label for="think" data-i18n="Reasoning">Reasoning</label><select id="think" name="think"><option value="on" data-i18n="On">On</option><option value="off" data-i18n="Off">Off</option><option value="auto" data-i18n="Auto">Auto</option></select></div><div><label for="reasoning_effort" data-i18n="Effort">Effort</label><select id="reasoning_effort" name="reasoning_effort"></select></div><div><label for="reasoning_budget" data-i18n="Reasoning budget">Reasoning budget</label><input id="reasoning_budget" name="reasoning_budget" type="number" min="-1" max="2147483647" step="1" required></div><div><label for="preserve_thinking" data-i18n="Keep reasoning in history">Keep reasoning in history</label><select id="preserve_thinking" name="preserve_thinking"><option value="auto" data-i18n="Model default">Model default</option><option value="on" data-i18n="On">On</option><option value="off" data-i18n="Off">Off</option></select></div></div>
+    <div class="adaptive"><label class="check-label"><input id="adaptive_reasoning" name="adaptive_reasoning" type="checkbox"><span  data-i18n="Adaptive budget">Adaptive budget</span></label><span id="reasoning-budget-hint" class="hint"></span></div>
+  </section>
+</div>
+<div class="settings-folds">
+<details class="fold" ><summary><span  data-i18n="Sampling">Sampling</span></summary><div class="fold-body"><div class="field-grid sampling-grid">
+              <div><label for="temperature" data-i18n="Temperature">Temperature</label><input id="temperature" name="temperature" type="number" min="0" max="2" step="any" required></div>
+              <div><label for="top_k">Top-k</label><input id="top_k" name="top_k" type="number" min="0" max="2147483647" step="1" required></div>
+              <div><label for="top_p">Top-p</label><input id="top_p" name="top_p" type="number" min="0.000001" max="1" step="any" required></div>
+              <div><label for="min_p">Min-p</label><input id="min_p" name="min_p" type="number" min="0" max="1" step="any" required></div>
+              <div><label for="seed" data-i18n="Seed">Seed</label><input id="seed" name="seed" type="number" min="-1" max="9007199254740991" step="1" required></div>
+            </div>
+  <button type="button" id="family-defaults" class="quiet" hidden data-i18n="Use family defaults">Use family defaults</button>
+<div class="field-grid advanced-grid">
+          
+          <div><label for="repeat_penalty" data-i18n="Repetition penalty">Repetition penalty</label><input id="repeat_penalty" name="repeat_penalty" type="number" min="0.000001" max="100" step="any" required></div>
+          <div><label for="repeat_last_n" data-i18n="Repetition window">Repetition window</label><input id="repeat_last_n" name="repeat_last_n" type="number" min="0" max="4294967295" step="1" required></div>
+          <div><label for="frequency_penalty" data-i18n="Frequency penalty">Frequency penalty</label><input id="frequency_penalty" name="frequency_penalty" type="number" min="-2" max="2" step="any" required></div>
+          <div><label for="presence_penalty" data-i18n="Presence penalty">Presence penalty</label><input id="presence_penalty" name="presence_penalty" type="number" min="-2" max="2" step="any" required></div>
+        </div>
+</div></details>
+<details class="fold" ><summary><span  data-i18n="Memory and cache">Memory and cache</span></summary><div class="fold-body"><div class="field-grid"><div><label for="cache_ram_gib" data-i18n="RAM cache (GiB)">RAM cache (GiB)</label><input id="cache_ram_gib" name="cache_ram_gib" type="number" min="0" max="65536" step="1" required><small class="hint" data-i18n="0 for automatic sizing">0 for automatic sizing</small></div><div><label for="sessions" data-i18n="Sessions">Sessions</label><input id="sessions" name="sessions" type="number" min="1" max="64" step="1" required></div></div><label class="check-label"><input id="cache_ram_off" name="cache_ram_off" type="checkbox"><span  data-i18n="Disable RAM cache">Disable RAM cache</span></label><label class="check-label"><input id="cache_disk" name="cache_disk" type="checkbox"> <span class="i18n-text" data-i18n="Enable disk continuation cache">Enable disk continuation cache</span></label>
+        
+        <fieldset id="disk-cache-options"><legend data-i18n="Disk cache settings">Disk cache settings</legend>
+          <label for="cache_disk_dir" data-i18n="Cache folder">Cache folder</label>
+          <div class="path-row"><input id="cache_disk_dir" name="cache_disk_dir" type="text" spellcheck="false" required><button type="button" data-browse="cache_disk_dir" data-kind="folder" aria-label="Choose disk cache folder" data-i18n-aria-label="Choose disk cache folder" title="Choose disk cache folder" data-i18n-title="Choose disk cache folder"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
+          
+          <div class="field-grid">
+            <div><label for="cache_disk_gib" data-i18n="Disk limit (GiB)">Disk limit (GiB)</label><input id="cache_disk_gib" name="cache_disk_gib" type="number" min="1" max="65536" step="1" required></div>
+            <div><label for="cache_disk_staging_gib" data-i18n="RAM staging limit (GiB)">RAM staging limit (GiB)</label><input id="cache_disk_staging_gib" name="cache_disk_staging_gib" type="number" min="0" max="65536" step="1" required></div>
+          </div>
+          
+        </fieldset>
+        </div></details>
+<details class="fold" id="file-options"><summary><span  data-i18n="Model files">Model files</span></summary><div class="fold-body">          <label for="model_family" data-i18n="Model family">Model family</label>
+          <select id="model_family" name="model_family"></select>
+          
+          <p id="family-warning" class="hint extensions-warning" role="status" hidden></p>
+          <label for="models_dir" data-i18n="Models folder">Models folder</label>
+          <div class="path-row"><input id="models_dir" name="models_dir" type="text" spellcheck="false"><button type="button" data-browse="models_dir" data-kind="models_folder" aria-label="Choose models folder" data-i18n-aria-label="Choose models folder" title="Choose models folder" data-i18n-title="Choose models folder"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
+          
+          <label for="model"><span class="i18n-text" data-i18n="Main model">Main model</span> <span class="tag">GGUF</span></label>
+          <div class="path-row"><input id="model" name="model" type="text" spellcheck="false" placeholder="Choose a model or its first shard" data-i18n-placeholder="Choose a model or its first shard"><button type="button" data-browse="model" data-kind="gguf" aria-label="Choose main model" data-i18n-aria-label="Choose main model" title="Choose main model" data-i18n-title="Choose main model"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
+          
+          <div class="divider"></div>
+          <div data-speculative-file="mtp_model" hidden><label for="mtp_model"><span class="i18n-text" data-i18n="MTP sidecar">MTP sidecar</span> <span class="optional" data-speculative-optional data-i18n="optional" hidden>optional</span></label>
+            <div class="path-row"><input id="mtp_model" name="mtp_model" type="text" spellcheck="false" placeholder="Matching shared Q8_0 sidecar" data-i18n-placeholder="Matching shared Q8_0 sidecar"><button type="button" data-browse="mtp_model" data-kind="gguf" aria-label="Choose MTP sidecar" data-i18n-aria-label="Choose MTP sidecar" title="Choose MTP sidecar" data-i18n-title="Choose MTP sidecar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
+            
+          </div>
+          <div data-speculative-file="dflash_model" hidden><label for="dflash_model" data-i18n="DFlash2 draft">DFlash2 draft</label>
+            <div class="path-row"><input id="dflash_model" name="dflash_model" type="text" spellcheck="false" placeholder="Matching DFlash2 draft GGUF" data-i18n-placeholder="Matching DFlash2 draft GGUF"><button type="button" data-browse="dflash_model" data-kind="gguf" aria-label="Choose DFlash2 draft" data-i18n-aria-label="Choose DFlash2 draft" title="Choose DFlash2 draft" data-i18n-title="Choose DFlash2 draft"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
+            
+            
+          </div>
+          <div data-speculative-file="dspark_model" hidden><label for="dspark_model" data-i18n="DSpark support model">DSpark support model</label>
+            <div class="path-row"><input id="dspark_model" name="dspark_model" type="text" spellcheck="false"><button type="button" data-browse="dspark_model" data-kind="gguf" aria-label="Choose DSpark support model" data-i18n-aria-label="Choose DSpark support model" title="Choose DSpark support model" data-i18n-title="Choose DSpark support model"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
+            
+          </div>
+          
+          <div id="projector-options">
+            <label for="mmproj"><span class="i18n-text" data-i18n="Vision projector">Vision projector</span> <span class="optional" data-i18n="optional">optional</span></label>
+            <div class="path-row"><input id="mmproj" name="mmproj" type="text" spellcheck="false"><button type="button" data-browse="mmproj" data-kind="gguf" aria-label="Choose vision projector" data-i18n-aria-label="Choose vision projector" title="Choose vision projector" data-i18n-title="Choose vision projector"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
+            
+            
+          </div>
+          <div class="divider"></div>
+          <label for="executable" data-i18n="Gufo executable">Gufo executable</label>
+          <div class="path-row"><input id="executable" name="executable" type="text" spellcheck="false" placeholder="…\build\release\gufo.exe"><button type="button" data-browse="executable" data-kind="executable" aria-label="Choose Gufo executable" data-i18n-aria-label="Choose Gufo executable" title="Choose Gufo executable" data-i18n-title="Choose Gufo executable"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
+          
+          <div class="extensions-bar">
+            <span id="extensions-summary" class="hint" data-i18n="Extensions: —">Extensions: —</span>
+            <div class="extensions-actions">
+              <button type="button" id="refresh-extensions" class="quiet" data-i18n="Refresh">Refresh</button>
+              <button type="button" id="manage-extensions" class="quiet" data-i18n="Manage…">Manage…</button>
+            </div>
+          </div>
+          <p id="extensions-warning" class="hint extensions-warning" hidden></p>
+          <div id="extension-options-section" hidden>
+            <div class="divider"></div>
+            <div class="section-subtitle"><span class="i18n-text" data-i18n="Extension options">Extension options</span></div>
+            
+            <div id="extension-options-list"></div>
+          </div>
+</div></details>
+<details class="fold" id="api-options"><summary><span  data-i18n="API connection">API connection</span></summary><div class="fold-body"><div class="field-grid"><div><label for="host" data-i18n="Bind address">Bind address</label><input id="host" name="host" type="text" placeholder="127.0.0.1" required></div><div><label for="port" data-i18n="API port">API port</label><input id="port" name="port" type="number" min="1" max="65535" step="1" required></div></div><div><label for="served_model_name" data-i18n="API model name">API model name</label><input id="served_model_name" name="served_model_name" type="text" required></div>
+<div class="connection"><span data-i18n="OpenCode gateway">OpenCode gateway</span><code id="gateway-url">http://127.0.0.1:18090/v1</code><button type="button" id="copy-gateway" class="quiet" data-i18n="Copy">Copy</button></div>
+<div class="connection"><span data-i18n="Engine endpoint">Engine endpoint</span><code id="api-url"></code><button type="button" id="copy-url" class="quiet" data-i18n="Copy">Copy</button></div></div></details>
+      <details class="fold adapters-card" id="text-adapters-card"
+               data-kinds='{{ adapter_kinds|tojson }}' data-inactive-flag="{{ inactive_flag }}">
+        <summary><span class="i18n-text" data-i18n="Text adapters">Text adapters</span> <span id="adapters-summary" class="adapters-summary">Off</span><span id="adapters-warning" class="adapters-summary-warning" hidden></span><span id="adapters-capability-warning" class="adapters-summary-warning" hidden></span></summary>
+        <p id="adapters-legacy-note" class="adapters-legacy" hidden></p>
+        <div id="adapter-rows" class="adapter-rows"></div>
+        <button type="button" id="add-adapter" class="quiet adapter-add" data-i18n="+ Add adapter">+ Add adapter</button>
+        <label class="check-label adapter-inactive"><input id="lora_init_without_apply" name="lora_init_without_apply" type="checkbox"> <span data-i18n="Start with adapters inactive">Start with adapters inactive</span></label>
+        
+      </details>
+<details class="fold" ><summary><span  data-i18n="Launch command">Launch command</span></summary><div class="fold-body"><pre id="command"></pre></div></details>
+</div>
+</form>
+<form id="service-settings" hidden></form>
+{% include "hybrid.html" %}
+{% include "tuning.html" %}
+      <section id="live-adapters" class="live-adapters" hidden aria-labelledby="live-adapters-heading">
+        <div class="live-adapters-head"><h3 id="live-adapters-heading" data-i18n="Active adapters">Active adapters</h3></div>
+        <p class="hint" data-i18n="Apply replaces all live defaults for future requests. Saved presets, the next launch and the command preview are unchanged.">Apply replaces all live defaults for future requests. Saved presets, the next launch and the command preview are unchanged.</p>
+        <div id="live-adapter-rows" class="live-adapter-rows"></div>
+        <div class="live-adapters-actions">
+          <button type="button" id="apply-adapters" class="primary" data-i18n="Apply scales">Apply scales</button>
+          <button type="button" id="reset-adapters" class="quiet" data-i18n="Reset to stock (0)">Reset to stock (0)</button>
+          <button type="button" id="refresh-adapters" class="quiet" data-i18n="Refresh">Refresh</button>
+        </div>
+        <p id="live-adapters-status" class="hint" role="status"></p>
+      </section>
+
+</div>
+    {% include "performance.html" %}
+    {% include "setup-view.html" %}
+    
+  </main>
+  {% include "preset-dialogs.html" %}
+  {% include "busy-dialog.html" %}
+  {% include "extensions-dialog.html" %}
+  <dialog id="file-dialog" aria-labelledby="picker-title">
+    <div class="dialog-heading"><h2 id="picker-title" data-i18n="Choose a file">Choose a file</h2><button type="button" id="close-picker" class="quiet" aria-label="Close file picker" data-i18n-aria-label="Close file picker">✕</button></div>
+    <div id="picker-roots" class="roots"></div>
+    <div class="path-row"><button type="button" id="picker-up" aria-label="Parent folder" data-i18n-aria-label="Parent folder">↑</button><input id="picker-path" aria-label="Folder path" spellcheck="false" data-i18n-aria-label="Folder path"><button type="button" id="picker-go" data-i18n="Go">Go</button></div>
+    <input id="picker-filter" type="search" placeholder="Filter this folder…" aria-label="Filter files" data-i18n-placeholder="Filter this folder…" data-i18n-aria-label="Filter files">
+    <p id="picker-error" role="alert" class="picker-error"></p>
+    <div id="picker-entries" class="file-list"></div>
+    <div class="dialog-footer"><p id="picker-hint" class="hint" data-i18n="Split models appear once, using their first shard.">Split models appear once, using their first shard.</p><button type="button" id="select-folder" class="primary" hidden data-i18n="Use this folder">Use this folder</button></div>
+  </dialog>
+</body>
+</html>

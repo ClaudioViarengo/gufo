@@ -1,0 +1,27 @@
+<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="studio" content="{{KEY}}"><title>Gufo · Banco prove</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><aside><div class="brand"><svg viewBox="0 0 52 52" width="46" height="46" fill="none" aria-hidden="true"><path fill="#b7f4c9" d="M4 5l14 7h16l14-7-3 27Q42 43 26 48 10 43 7 32Z"/><g fill="#123836"><circle cx="17" cy="24" r="8"/><circle cx="35" cy="24" r="8"/><path d="M22 33h8l-4 6Z"/></g><g fill="#b7f4c9"><circle cx="19" cy="22" r="2.7"/><circle cx="33" cy="22" r="2.7"/></g></svg><div>Gufo<small>BANCO PROVE</small></div></div>
+<nav id="nav"></nav><a href="http://127.0.0.1:18090/" class="suite-return">Gufo Suite</a><div class="foot"><div id="service">Connessione…</div><small id="production">Gufo locale</small></div></aside>
+<main><header><div><div class="over">OPENCODE &nbsp; / &nbsp; GUFO + VULKAN</div><h1 id="title">Coda di test</h1></div><div id="tools" class="row"></div></header>
+<div id="alert"></div><div id="external"></div>
+<section id="queue"><div id="live"></div><div id="controls" class="row tools"></div><div class="panel" id="list"></div></section>
+<section id="create" hidden>
+<div class="composer"><article class="panel pad"><h2>1 &nbsp; Consegna comune</h2>
+<label>Nome della suite<input id="suite" maxlength="90" placeholder="Es. Platform nel bosco · secondo giro"></label>
+<div class="row spread"><label class="fill">Prompt salvati<select id="prompts"></select></label><button id="import">Importa .txt</button><input id="file" type="file" accept=".txt,.md" hidden></div>
+<label>Prompt per tutti i modelli<textarea id="prompt" rows="12" maxlength="24000" placeholder="Scrivi il compito che ogni modello eseguirà nella propria cartella…"></textarea></label>
+<div class="row spread"><small id="length"></small><button id="savePrompt">Salva prompt</button></div>
+<h2 class="space">2 &nbsp; Impostazioni</h2>
+<div class="row"><label class="fill">Ragionamento<select id="default"></select></label><button id="apply">Applica a tutti</button></div>
+<fieldset class="budget-box" id="budgetBox"><legend>Budget di ragionamento · Gufo X3</legend>
+<div class="row"><label class="fill">Modalità<select id="budgetMode"><option value="preset">Da preset Gufo</option><option value="adaptive">Adattivo</option><option value="fixed">Fisso</option></select></label>
+<label class="fill" id="budgetInput" hidden>Token per richiesta<input id="budgetBase" type="number" min="1" max="2147483647" step="1" value="8192"></label></div>
+<p class="hint" id="budgetHint"></p></fieldset>
+<p class="hint">Con Gufo scegli un preset per modello. Applica a tutti sostituisce il livello di ragionamento per questa suite. Vulkan usa le impostazioni di LM Studio.</p>
+</article><article class="panel pad"><div class="row spread"><h2>3 &nbsp; Modelli</h2><button id="refresh">Aggiorna elenco</button></div>
+<p class="hint" id="catalogInfo"></p><div id="models"></div></article></div>
+<div class="panel bottom row"><strong id="planCount"></strong><button id="draft">Salva senza avviare</button><button class="primary" id="schedule">Metti in coda</button></div>
+</section>
+<section id="results" hidden><div id="filters" class="row tools"></div><div id="resultList" class="panel"></div>
+<p class="hint">La media in tk/s usa i token di output e ragionamento divisi per i secondi di streaming di OpenCode. La compattazione è indicata separatamente. Una ripresa misura solo il nuovo segmento.</p></section>
+<section id="projects" hidden><div class="row tools" id="projectTools"></div><div id="cards"></div></section>
+</main><dialog id="modal"><div id="modalBody"></div></dialog><div role="status" id="toast" hidden></div></body></html>

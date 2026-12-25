@@ -79,6 +79,13 @@ public:
   [[nodiscard]] double Verify(int rows) const { return verify_[rows]; }
   /// The most rows a step's policy considers.
   [[nodiscard]] int MaxRows() const { return kMaxRows; }
+  // The verification prior describes a 20.2 ms plain step. Retain the
+  // relative cost of each width, scaled to this load's measured step.
+  void SeedDecodeStep(double ms) {
+    const double ratio = std::clamp(ms / start_[1], 0.5, 2.5);
+    for (int r = 1; r <= kMaxRows; ++r)
+      verify_[r] = start_[r] * ratio;
+  }
   /// Starting costs of steps whose rows belong to several sessions (their
   /// rows route to more distinct experts than one session's).
   static DraftCosts Batched() {

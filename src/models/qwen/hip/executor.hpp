@@ -27,6 +27,7 @@
 #include <hipblas/hipblas.h>
 
 #include <gufo/ext/experimental/hip_graph_decode_executor.hpp>
+#include <gufo/ext/experimental/hybrid.hpp>
 #include <gufo/ext/experimental/state_memory.hpp>
 #include <gufo/ext/families/qwen/kernels/ops/token.hpp>
 #include <gufo/ext/families/qwen/vision/device_input.hpp>
@@ -731,6 +732,7 @@ private:
   const models::QwenModelWeights& weights_;
   const tokenization::QwenTokenizer* tokenizer_;
   const QwenExecutionPolicy policy_;
+  mutable ::gufo::hybrid::Projection hybrid_;
   QwenGpuArena arena_;
   std::unique_ptr<DeviceLoraPlan> lora_, retired_lora_;
   const detail::HipGraphCaptureKey graph_key_;

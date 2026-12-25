@@ -541,3 +541,11 @@ The table gives two-leg means. The stock row uses a server without an adapter. C
 Adding gate and up to Clef (F16, ranks 21–320, 24 layers with these updates) cost 277.5 / 306.0 ms of prefill (+8.7% / +8.3%), 5.02 / 4.19 ms per decode token and 524 MiB of peak GTT over the stripped file. For the harness-hub super-adapter (F16, rank 96, all 64 layers) the increases were 412.8 / 431.1 ms (+13.2% / +12.1%), 4.58 / 4.10 ms per token and 528 MiB. The two legs agreed within 0.5 percentage points on all four prefill changes. These differences include both the extra updates and the cost of splitting the projections from SwiGLU.
 
 All adapters kept the stock greedy text on these prompts. This measures file compatibility and cost. Heretic (rank 3, outputs only) and stock returned byte-identical choices including top-5 logprobs before and after the change, with two runs per build.
+
+## Windows Q6_K check, 2026-12-24
+
+The local Turbo Fable Q6_K preset on gfx1151 used a 32,768-token window,
+one session and three cycles of coding, image reading and paired retrieval.
+The X2 control decoded at 9.06 tokens/s, X3 GPU at 9.05 and X3 with the first
+recurrent gate on XDNA at 9.04. Median cycle times were 33.78, 33.56 and
+33.80 seconds respectively. [Run metrics](artifacts/evo-x3-windows-q6.json).

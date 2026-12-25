@@ -32,12 +32,12 @@
 #include "src/formats/utf8/utf8.hpp"
 #include "src/runtime/logging/logging.hpp"
 #include "src/serving/api/responses_logprobs.hpp"
+#include "src/serving/api/turbo_brilliance.hpp"
 #include "src/serving/text/chat_request.hpp"
 #include "src/serving/text/generation_parse/cpp/generation_parse.hpp"
 #include "src/serving/text/response_format.hpp"
 #include "src/serving/text/sampling_request.hpp"
 #include "src/serving/text/stop_sequences.hpp"
-
 namespace gufo::server {
 
 std::optional<ReasoningEffort> ParseReasoningEffortName(
@@ -330,6 +330,7 @@ std::optional<HttpResponse> ParseRequest(const HttpRequest& request,
   if (auto error = DecodeChatRequest(ChatApi::kChat, request.body, environment,
                                      &decoded))
     return error;
+  ApplyTurbo(decoded.chat, backend.model_path(), request);
   output->chat = std::move(decoded.chat);
   output->chat.client_id = request.client_id;
   output->model = decoded.model.value_or(std::string());

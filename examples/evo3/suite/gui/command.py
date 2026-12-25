@@ -1,0 +1,153 @@
+"""Build native Gufo arguments from validated launch settings."""
+
+from pathlib import Path
+
+from files import check_gguf
+from models import MODEL_FAMILIES
+from settings import ADAPTER_FLAGS, ADAPTER_INACTIVE_FLAG, ADAPTER_KINDS, validate_settings
+
+
+CLI_FIELDS = (
+    "context", "max_tokens", "think", "served_model_name", "temperature",
+    "top_k", "top_p", "min_p", "seed", "repeat_penalty", "repeat_last_n",
+    "frequency_penalty", "presence_penalty",
+)
+
+DRAFT_MODES = {
+    "mtp": {"field": "mtp_model", "flag": "--mtp-model", "label": "MTP sidecar"},
+    "dspark": {"field": "dspark_model", "flag": "--dspark-model", "label": "DSpark support model"},
+    "dflash2": {"field": "dflash_model", "flag": "--dflash-model", "label": "DFlash2 draft"},
+}
+
+
+def selected_draft(settings):
+    """The speculative mode's draft file, or None when its family leaves it optional and it is unset.
+
+    A required family with an unset file keeps its empty value so Start reports
+    it; an optional one omits the engine flag and lets the model supply its own.
+    """
+    mode = DRAFT_MODES.get(settings["speculative"])
+    if mode is None:
+        return None
+    value = settings[mode["field"]]
+    if value or settings["speculative"] not in MODEL_FAMILIES[settings["model_family"]].get("optional_draft_modes", ()):
+        return value
+    return None
+
+
+def _adapter_scale_text(scale):
+    """Round-trip-safe numeric text for Gufo's float32 scale parser."""
+    return str(scale) if type(scale) is int else repr(float(scale))
+
+
+def _adapter_csv_field(field):
+    if "," in field or '"' in field:
+        return '"' + field.replace('"', '""') + '"'
+    return field
+
+
+def adapter_argument(row):
+    """Return the flag and single CSV argv field for one configured adapter row."""
+    path = row["path"]
+    scale = row["scale"]
+    spec = ADAPTER_KINDS[row["kind"]]
+    if scale == 1 and "unit" in spec:
+        return spec["unit"], _adapter_csv_field(path)
+    return spec["scaled"], _adapter_csv_field(f"{path}:{_adapter_scale_text(scale)}")
+
+
+def build_command(values, *, check_files=False, extension_info=None):
+    settings = validate_settings(values)
+    legacy_adapter_flags = sorted(set(settings["provider_options"]) & ADAPTER_FLAGS)
+    if settings["lora_adapters"] and legacy_adapter_flags:
+        raise ValueError(
+            "Text adapters conflict with adapter flags in Extension options: "
+            + ", ".join(legacy_adapter_flags)
+            + ". Remove those flags from Extension options before using adapter rows."
+        )
+    option_specs = {
+        opt["name"]: opt for opt in (extension_info or {}).get("options", [])
+        if isinstance(opt, dict) and isinstance(opt.get("name"), str)
+    }
+    draft_options = (extension_info or {}).get("draft_options", {})
+    if not isinstance(draft_options, dict):
+        draft_options = {}
+    draft = selected_draft(settings)
+    projector = None if MODEL_FAMILIES[settings["model_family"]].get("text_only") else settings["mmproj"]
+    if check_files:
+        if not settings["executable"] or not Path(settings["executable"]).is_file():
+            raise ValueError("Select gufo.exe from a built Gufo directory, with its runtime DLLs.")
+        check_gguf(settings["model"], "Model", sharded=True)
+        if projector:
+            check_gguf(projector, "Vision projector")
+        if draft is not None:
+            check_gguf(draft, DRAFT_MODES[settings["speculative"]]["label"], sharded=True)
+        if settings["cache_disk"]:
+            directory = Path(settings["cache_disk_dir"])
+            if any(path.exists() and not path.is_dir() for path in (directory, *directory.parents)):
+                raise ValueError("Disk cache: choose a folder, not a file.")
+        for index, row in enumerate(settings["lora_adapters"]):
+            check_gguf(row["path"], f"Text adapter #{index}", sharded=False)
+    provider_args = []
+    for flag, value in settings["provider_options"].items():
+        if flag in draft_options and settings["speculative"] != "off":
+            raise ValueError(f"{flag}: set Speculative decoding to Off when using this extension's drafter.")
+        spec = option_specs.get(flag)
+        if spec:
+            opt_type = spec.get("type")
+            if opt_type == "boolean":
+                if type(value) is not bool:
+                    raise ValueError(f"{flag}: expected a checkbox value.")
+            elif opt_type == "integer":
+                if type(value) is not int:
+                    raise ValueError(f"{flag}: enter a whole number.")
+            elif opt_type == "number":
+                if type(value) not in (int, float):
+                    raise ValueError(f"{flag}: enter a number.")
+            elif opt_type == "path":
+                if not isinstance(value, str):
+                    raise ValueError(f"{flag}: use a full filesystem path.")
+                expanded = Path(value).expanduser()
+                if not expanded.is_absolute():
+                    raise ValueError(f"{flag}: use a full filesystem path.")
+                if check_files and not expanded.exists():
+                    raise ValueError(f"{flag}: select an existing file or folder.")
+                value = str(expanded)
+            elif opt_type == "string":
+                if not isinstance(value, str):
+                    raise ValueError(f"{flag}: enter a single line of text.")
+        if value is True:
+            provider_args.append(flag)
+        elif value is not False and value is not None and value != "":
+            provider_args.append(f"{flag}={value}")
+    command = [settings["executable"], "serve", "--host", settings["host"],
+               "--port", str(settings["port"]), "--sessions", str(settings["sessions"]),
+               "llm", "--model", settings["model"]]
+    for key in CLI_FIELDS:
+        command.extend(["--" + key.replace("_", "-"), str(settings[key])])
+    if settings["reasoning_budget"] >= 0:
+        command.extend(["--reasoning-budget", str(settings["reasoning_budget"])])
+    command.extend(["--preserve-thinking", settings["preserve_thinking"]])
+    if settings["cache_ram_off"]:
+        command.extend(["--cache-ram-bytes", "off"])
+    elif settings["cache_ram_gib"]:
+        command.extend(["--cache-ram-bytes", str(settings["cache_ram_gib"] * 1024**3)])
+    if settings["cache_disk"]:
+        command.extend(["--cache-disk", settings["cache_disk_dir"],
+                        "--cache-disk-bytes", str(settings["cache_disk_gib"] * 1024**3),
+                        "--cache-disk-staging-bytes", str(settings["cache_disk_staging_gib"] * 1024**3)])
+    if settings["think"] != "off" and settings["reasoning_effort"] != "auto":
+        command.extend(["--reasoning-effort", settings["reasoning_effort"]])
+    if projector:
+        command.extend(["--mmproj", projector])
+    command.extend(["--speculative", settings["speculative"]])
+    if draft is not None:
+        mode = DRAFT_MODES[settings["speculative"]]
+        command.extend([mode["flag"], draft])
+    for row in settings["lora_adapters"]:
+        flag, field = adapter_argument(row)
+        command.extend([flag, field])
+    if settings["lora_adapters"] and settings["lora_init_without_apply"]:
+        command.append(ADAPTER_INACTIVE_FLAG)
+    command.extend(provider_args)
+    return command

@@ -1,0 +1,6 @@
+apsw==3.55.0.0
+faiss-cpu==1.16.1
+numpy==2.3.5
+packaging==26.4
+pathspec==1.1.1
+watchdog==6.0.0

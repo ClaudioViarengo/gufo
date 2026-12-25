@@ -232,7 +232,8 @@ struct Uploader {
       }
       return CopyAsQ8_0(t, /*bf16=*/true);
     }
-    if ((t.type == core::GgmlType::kQ6_K || t.type == core::GgmlType::kQ5_K) &&
+    if ((t.type == core::GgmlType::kQ4_K || t.type == core::GgmlType::kQ6_K ||
+         t.type == core::GgmlType::kQ5_K) &&
         t.experts == 1)
       return CopyAsQ8_0(t);
     DeviceTensor d = Copy(t);
@@ -328,8 +329,9 @@ struct Uploader {
     if (t.empty() || !ok || RejectFormat(t)) {
       return {};
     }
-    // The model file's MTP block: Q5_K rows dequantized on the host.
-    if (t.type == core::GgmlType::kQ5_K)
+    // Fused HC inject slices require floats, even when packed with down.
+    if (t.type == core::GgmlType::kQ4_K || t.type == core::GgmlType::kQ5_K ||
+        t.type == core::GgmlType::kQ6_K)
       return UploadWidened(t);
     switch (HcInjectUploadFor(t.type)) {
       case HcInjectUpload::kCopy:
@@ -405,7 +407,9 @@ struct Uploader {
           }
           continue;
         }
-        if (t.type == core::GgmlType::kQ5_K) {
+        if (t.type == core::GgmlType::kQ4_K) {
+          quant::DequantizeQ4_K(in, values.data(), t.cols);
+        } else if (t.type == core::GgmlType::kQ5_K) {
           quant::DequantizeQ5_K(in, values.data(), t.cols);
         } else if (t.type == core::GgmlType::kBF16) {
           WidenBF16(reinterpret_cast<const std::uint16_t*>(in), values.data(),
@@ -456,7 +460,7 @@ struct Uploader {
       return {};
     }
     if (t.type != core::GgmlType::kIQ4_NL && t.type != core::GgmlType::kQ6_K &&
-        t.type != core::GgmlType::kQ5_K &&
+        t.type != core::GgmlType::kQ4_K && t.type != core::GgmlType::kQ5_K &&
         !(bf16 && t.type == core::GgmlType::kBF16 && t.cols % 32 == 0)) {
       return Copy(t);
     }
@@ -643,6 +647,10 @@ struct Uploader {
       for (std::size_t i = 0; i < count; ++i) {
         host[i] = static_cast<float>(half[i]);
       }
+    } else if (t.type == core::GgmlType::kQ4_K) {
+      quant::DequantizeQ4_K(t.data, host.data(), count);
+    } else if (t.type == core::GgmlType::kQ6_K) {
+      quant::DequantizeQ6_K(t.data, host.data(), count);
     } else if (t.type == core::GgmlType::kQ5_K) {
       const auto* src = static_cast<const std::uint8_t*>(t.data);
       for (std::size_t r = 0; r < t.rows * t.experts; ++r) {
@@ -675,8 +683,9 @@ struct Uploader {
     if (t.empty() || !ok || RejectFormat(t))
       return;
     // A Q5_K or Q6_K block (the model file's own) is re-encoded as Q8_0 first.
-    const bool reencode =
-        t.type == core::GgmlType::kQ5_K || t.type == core::GgmlType::kQ6_K;
+    const bool reencode = t.type == core::GgmlType::kQ4_K ||
+                          t.type == core::GgmlType::kQ5_K ||
+                          t.type == core::GgmlType::kQ6_K;
     const auto combined = reencode ? CopyAsQ8_0(t) : Copy(t);
     if (!ok || (!Measuring() && !stager.Finish(error))) {
       Fail("MTP projection upload failed");
@@ -734,13 +743,17 @@ struct Uploader {
     std::size_t rows = 0;
     std::size_t size = 0;
     const core::GgmlType type = (*parts.begin())->type;
-    const bool widen = type == core::GgmlType::kBF16;
+    const bool widen = type == core::GgmlType::kBF16 ||
+                       (expand_q8 && (type == core::GgmlType::kQ4_K ||
+                                      type == core::GgmlType::kQ6_K));
     // A Q5_K or Q6_K stack (the draft block's query, key and value rows) is
     // re-encoded as one Q8_0 tensor, which is what each part takes on its own.
     // Stacking them lets the draft block keep the fused projection and its
     // cache-only catch-up.
-    const bool k_stack =
-        type == core::GgmlType::kQ5_K || type == core::GgmlType::kQ6_K;
+    // Small SSM gates use the fused half projection. Decode Q6_K once
+    // directly, without a lossy intermediate Q8_0 re-encoding.
+    const bool k_stack = !widen && (type == core::GgmlType::kQ5_K ||
+                                    type == core::GgmlType::kQ6_K);
     for (const TensorRef* t : parts) {
       if (RejectFormat(*t))
         return d;
@@ -783,8 +796,14 @@ struct Uploader {
         if (widen) {
           const std::size_t count = t->rows * t->cols;
           std::vector<float> host(count);
-          WidenBF16(static_cast<const std::uint16_t*>(t->data), host.data(),
-                    count);
+          if (type == core::GgmlType::kQ4_K) {
+            quant::DequantizeQ4_K(t->data, host.data(), count);
+          } else if (type == core::GgmlType::kQ6_K) {
+            quant::DequantizeQ6_K(t->data, host.data(), count);
+          } else {
+            WidenBF16(static_cast<const std::uint16_t*>(t->data), host.data(),
+                      count);
+          }
           ReleaseTensorPages(*t);
           if (hipMemcpy(static_cast<std::uint8_t*>(ptr) + offset, host.data(),
                         count * sizeof(float),
@@ -1255,7 +1274,8 @@ struct Uploader {
     // (llama.cpp's Q8_0 conversion keeps the mixers at BF16) are re-encoded to
     // it; otherwise they would run as separate kernels.
     const auto dense = [&](const TensorRef& t) {
-      return t.type == core::GgmlType::kQ5_K ||
+      return t.type == core::GgmlType::kQ4_K ||
+                     t.type == core::GgmlType::kQ5_K ||
                      t.type == core::GgmlType::kQ6_K ||
                      t.type == core::GgmlType::kBF16
                  ? CopyAsQ8_0(t, /*bf16=*/true)

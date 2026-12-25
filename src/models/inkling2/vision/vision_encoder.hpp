@@ -20,6 +20,8 @@
 
 namespace gufo::models::inkling2::vision {
 
+class MmprojGguf;
+
 class VisionEncoder {
 public:
   struct Result {
@@ -51,6 +53,8 @@ public:
   /// slower at large ones; for tests).
   bool Load(const std::string& mmproj_path, std::string* err,
             bool exact_reference = false);
+  /// Validate the projector metadata now and defer GPU upload to Encode.
+  bool Prepare(const std::string& path, std::string* err);
   int embedding_dim() const;    // text-model width the projector outputs (2304)
   size_t device_bytes() const;  // weights + current workspace
   /// Frees the workspace an Encode grew (up to ~0.5 GiB for the largest
@@ -69,6 +73,8 @@ public:
   static int CountTokens(int w, int h) { return PlanImage(w, h).n_tokens; }
 
 private:
+  bool LoadMapped(MmprojGguf& g, std::string* err, bool exact_reference,
+                  bool metadata_only);
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };

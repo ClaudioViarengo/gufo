@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "src/runtime/cache/streaming.hpp"
+#include "src/runtime/hip/committed_backing.hpp"
 #include "src/runtime/hip/component_cache_resources.hpp"
 #include "src/runtime/hip/copy_engine.hpp"
 #include "tests/runtime/cache/fake_adapter.hpp"
@@ -88,6 +89,45 @@ void RunThrough(NativeStream& stream, std::size_t sequence) {
 constexpr std::size_t kMetadataBytes = 16384;
 constexpr std::size_t kBudgetBytes = 1 << 20;
 
+void MixedBackingRegistration() {
+  using namespace gufo;
+  cache::ResourceLedger ledger(
+      {kBudgetBytes, kBudgetBytes, kBudgetBytes, kBudgetBytes});
+  constexpr std::size_t page = 4096;
+  hip::BackingPoolConfig config{kMetadataBytes + 4 * page, page, kMetadataBytes,
+                                2 * page};
+  int decisions = 0;
+  config.register_segment = [&](std::size_t bytes) {
+    assert(bytes == 2 * page);
+    return ++decisions != 2;
+  };
+  {
+    hip::CommittedBackingPool pool(ledger, std::move(config));
+    pool.GrowAhead(4 * page);
+    pool.WaitForGrowth();
+    assert(pool.CommittedBytes() == 4 * page && registered_bytes == 2 * page);
+    assert(pool.Surrender(2 * page) == 2 * page);
+    assert(registered_bytes == 2 * page);
+    // Two resident blocks plus one recoverable block fit. Neither the
+    // shared budget nor a live reservation may be counted as free.
+    const cache::PayloadRequest row{cache::testing::kRecurrent,
+                                    cache::ResourceCategory::kPrivateState, 0,
+                                    0, page};
+    const cache::PayloadRequest rows[]{row, row, row};
+    assert(pool.CanFit(rows, page));
+    assert(!pool.CanFit(rows, 2 * page));
+    {
+      auto live = pool.TryAcquire(row.category, page);
+      assert(live && pool.CanFit(rows) && !pool.CanFit(rows, page));
+      assert(pool.SurrenderedBytes() == 2 * page);
+    }
+    pool.GrowAhead(4 * page);
+    pool.WaitForGrowth();
+    assert(decisions == 3 && registered_bytes == 4 * page);
+  }
+  assert(registered.empty() && registered_bytes == 0);
+}
+
 class Adapter final : public gufo::cache::testing::FakeAdapter {
 public:
   std::vector<gufo::cache::BackingClass> BackingPlan(
@@ -96,6 +136,48 @@ public:
         {.block_bytes = 4096, .blocks = 4, .metadata_bytes = kMetadataBytes}};
   }
 };
+
+// A full pool must recover after host pressure, even when the next capture
+// is checked before any background preparation has run.
+bool ComponentPressureRecovery() {
+  using namespace gufo;
+  cache::ResourceLedger ledger(
+      {kBudgetBytes, kBudgetBytes, kBudgetBytes, kBudgetBytes});
+  hip::ComponentCacheHooks hooks;
+  std::size_t ceiling = kBudgetBytes;
+  hooks.host_ceiling = [&] { return ceiling; };
+  hooks.warn = [](std::string_view) {};
+  hooks.info = [](std::string_view) {};
+  auto resources = hip::CreateHipComponentCacheResources(
+      std::make_unique<Adapter>(), ledger, std::move(hooks));
+  resources->commit_backing(kBudgetBytes);
+  const auto capacity = resources->backing_capacity_bytes();
+  const cache::PayloadRequest request{cache::testing::kRecurrent,
+                                      cache::ResourceCategory::kPrivateState, 0,
+                                      0, 32};
+  for (int cycle = 0; cycle != 2; ++cycle) {
+    if (!capacity || resources->release_host(capacity) != capacity ||
+        resources->surrendered_backing_bytes() != capacity)
+      return false;
+    const bool fits = resources->can_capture(std::span(&request, 1));
+    resources->prepare_capture(capacity);
+    resources->await_capture();
+    if (!fits || resources->surrendered_backing_bytes()) {
+      std::fprintf(stderr, "pressure recovery: fits=%d surrendered=%zu\n",
+                   int(fits), resources->surrendered_backing_bytes());
+      return false;
+    }
+    auto capture = resources->allocate(request);
+    if (capture.bytes.size() < request.bytes)
+      return false;
+  }
+  ceiling = 0;
+  if (resources->release_host(capacity) != capacity)
+    return false;
+  resources->prepare_capture(capacity);
+  resources->await_capture();
+  return resources->surrendered_backing_bytes() == capacity;
+}
 
 void TransferConstructionFailures() {
   using gufo::hip::TransferPool;
@@ -1014,6 +1096,11 @@ CopyEngine* DeviceCopyEngine() noexcept {
 }  // namespace gufo::hip
 
 int main() {
+  MixedBackingRegistration();
+  if (!ComponentPressureRecovery()) {
+    std::fputs("component cache pressure recovery failed\n", stderr);
+    return 1;
+  }
   TransferConstructionFailures();
   TransferPreservationOwnership();
   TransferQuarantine();

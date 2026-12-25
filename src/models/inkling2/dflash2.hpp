@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <gufo/ext/experimental/hybrid.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,6 +31,7 @@ class WeightUpload;
 namespace gufo::models::inkling2 {
 
 struct Drafter::D2 {
+  ::gufo::hybrid::Projection hybrid;
   std::unique_ptr<core::GgufReader> reader;
   Target target{};
   std::vector<void*> allocs;

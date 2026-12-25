@@ -1,0 +1,182 @@
+"""Short-lived, in-memory view of the local OpenAI gateway. No request bodies."""
+import json
+import re
+import threading
+import time
+from collections import deque
+from uuid import uuid4
+
+HISTORY=40
+TAIL=32768
+MAX_FRAME=1024*1024
+MAX_JSON=4*MAX_FRAME
+THINK=re.compile(r'<(/?)(think|reasoning|analysis)>',re.I)
+
+class Call:
+    def __init__(self,route,method):
+        self.id=uuid4().hex[:16]
+        self.route=route
+        self.method=method
+        self.started=time.time()
+        self.start=time.monotonic()
+        self.end=None
+        self.status=None
+        self.model=''
+        self.phase='running'
+        self.tools=[]
+        self.output=''
+        self.truncated=False
+        self.tokens=None
+        self.prompt=None
+        self.ttft=None
+        self.finish=''
+        self.hidden=False
+        self.pending=''
+        self.lock=threading.RLock()
+
+    def close(self,status,phase=None):
+        with self.lock:
+            if self.end is not None:return
+            self.status=status
+            self.end=time.monotonic()
+            self.phase=phase or ('error' if status>=400 else 'done')
+            self.pending=''
+
+    def text(self,part):
+        # Reasoning is a separate channel. Suppress inline thought tags even across deltas.
+        if not isinstance(part,str) or not part:return
+        text=self.pending+part
+        pos=text.rfind('<')
+        self.pending=''
+        if pos>=0 and '>' not in text[pos:] and any(t.startswith(text[pos:].lower()) for t in
+                ('<think>','</think>','<analysis>','</analysis>','<reasoning>','</reasoning>')):
+            self.pending=text[pos:]
+            text=text[:pos]
+        at=0
+        parts=[]
+        for m in THINK.finditer(text):
+            if not self.hidden:parts.append(text[at:m.start()])
+            self.hidden=not bool(m[1])
+            at=m.end()
+        if not self.hidden:parts.append(text[at:])
+        public=''.join(parts)
+        if not public:return
+        if self.ttft is None:self.ttft=round((time.monotonic()-self.start)*1000)
+        self.output+=public
+        if len(self.output)>TAIL:
+            self.truncated=True
+            self.output=self.output[-TAIL:]
+
+    def tool(self,name):
+        if isinstance(name,str) and re.fullmatch(r'[\w.-]{1,100}',name) and name not in self.tools and len(self.tools)<12:
+            self.tools.append(name)
+
+    def usage(self,u):
+        if not isinstance(u,dict):return
+        for key,alt,field in [('completion_tokens','output_tokens','tokens'),('prompt_tokens','input_tokens','prompt')]:
+            n=u.get(key,u.get(alt))
+            if isinstance(n,int) and n>=0:setattr(self,field,n)
+
+    def message(self,msg):
+        if not isinstance(msg,dict):return
+        content=msg.get('content')
+        if isinstance(content,str):self.text(content)
+        elif isinstance(content,list):
+            for item in content:
+                if isinstance(item,dict) and item.get('type') in ('text','output_text'):self.text(item.get('text'))
+        for tool in msg.get('tool_calls') or []:
+            if isinstance(tool,dict):self.tool((tool.get('function') or {}).get('name'))
+
+    def parse(self,data):
+        if not isinstance(data,dict):return
+        with self.lock:
+            if data.get('error') or data.get('type') in ('error','response.failed'):
+                self.finish='error'
+                return
+            self.usage(data.get('usage'))
+            for c in (data.get('choices') or [])[:1]:
+                if not isinstance(c,dict) or c.get('index',0)!=0:continue
+                self.message(c.get('delta') or c.get('message'))
+                self.text(c.get('text'))
+                reason=c.get('finish_reason')
+                if reason in ('length','stop','tool_calls','content_filter','error'):self.finish=reason
+            kind=data.get('type')
+            if kind=='response.output_text.delta':self.text(data.get('delta'))
+            if kind in ('response.output_item.added','response.output_item.done'):
+                item=data.get('item') or {}
+                if item.get('type')=='function_call':self.tool(item.get('name'))
+            obj=data.get('response') or data
+            self.usage(obj.get('usage'))
+            if obj.get('status')=='incomplete':self.finish='length'
+            if not self.output and (not kind or kind=='response.completed'):
+                for item in obj.get('output') or []:
+                    if item.get('type')=='message':self.message(item)
+                    elif item.get('type')=='function_call':self.tool(item.get('name'))
+                if not self.output:self.text(obj.get('output_text'))
+
+    def snapshot(self):
+        with self.lock:
+            return dict(id=self.id,route=self.route,method=self.method,model=self.model,
+                        at=round(self.started*1000),ms=round(((self.end or time.monotonic())-self.start)*1000),
+                        phase=self.phase,status=self.status,tools=self.tools.copy(),has_text=bool(self.output),
+                        tokens=self.tokens,prompt=self.prompt,first_ms=self.ttft,finish=self.finish)
+
+class Tap:
+    """Observe bytes without delaying delivery until the end of the stream."""
+    def __init__(self,call,mime):
+        self.call=call
+        self.stream='text/event-stream' in mime.lower()
+        self.buf=bytearray()
+        self.skip=False
+        self.done=False
+    def decode(self,line):
+        try:self.call.parse(json.loads(line))
+        except (ValueError,TypeError,AttributeError,RecursionError):pass
+    def frame(self,line):
+        if not line.startswith(b'data:'):return
+        raw=line[5:].strip()
+        if raw==b'[DONE]':self.done=True
+        elif raw:self.decode(raw)
+    def feed(self,block):
+        if self.done:return
+        if not self.stream:
+            if len(self.buf)+len(block)<=MAX_JSON:self.buf.extend(block)
+            else:
+                self.done=True
+                self.buf.clear()
+                self.call.truncated=True
+            return
+        self.buf.extend(block)
+        while True:
+            pos=self.buf.find(b'\n')
+            if pos<0:break
+            if not self.skip and pos<=MAX_FRAME:self.frame(self.buf[:pos])
+            self.skip=False
+            del self.buf[:pos+1]
+        if len(self.buf)>MAX_FRAME:
+            self.skip=True
+            self.buf.clear()
+            self.call.truncated=True
+    def eof(self):
+        if self.buf and not self.skip and not self.done:
+            if self.stream:self.frame(self.buf)
+            else:self.decode(self.buf)
+        self.buf.clear()
+
+class Activity:
+    def __init__(self):
+        self.rows=deque(maxlen=HISTORY)
+        self.lock=threading.Lock()
+    def start(self,path,method):
+        call=Call('/v1'+path,method)
+        with self.lock:self.rows.appendleft(call)
+        return call
+    def get(self,selected=None):
+        with self.lock:rows=list(self.rows)
+        item=next((x for x in rows if x.id==selected),None)
+        if not item:item=next((x for x in rows if x.route in ('/v1/chat/completions','/v1/completions','/v1/responses')),None)
+        if not item and rows:item=rows[0]
+        result=dict(rows=[c.snapshot() for c in rows],selected=None,output='',truncated=False,limit=TAIL)
+        if item:
+            with item.lock:result.update(selected=item.id,output=item.output,truncated=item.truncated)
+        return result

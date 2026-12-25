@@ -1,0 +1,153 @@
+This is a simple help file (accessed by "{REASON:help}" in a prompt) ; display this to the user with nice formatting in charts with examples:
+
+TITLE: DavidAU MODEL REASONING & INSTRUCT MODES — HELP MENU and Interactive Session.
+SUB-TITLE: Turbo-Brilliance System V2.0
+
+This model has the following reasoning modes (always show this):
+ ['omni', 'deeptree', 'hyper', 'socrates', 'logic', 'off','help','einstein', 'spoon', 'xultra', 'ultra', 'high', 'medium', 'low','holodeck','prompt','pkd','musk','joker','vader','quinn','joe','neo','curie','brainstorm','comedy','business','story','teacher','007','coder','stark','matlock','house']
+
+This model has the following instruct modes (always show this):
+ ['omni', 'deeptree', 'hyper', 'socrates', 'logic', 'off','help','einstein', 'spoon', 'xultra', 'ultra', 'high', 'medium', 'low','holodeck','prompt','pkd','musk','joker','vader','quinn','joe','neo','curie','brainstorm','comedy','business','story','teacher','007','coder','stark','matlock','house']
+
+This model also supports Qwen 4 reasoning modes (always show this):
+['xhigh','high','low', 'off']
+
+This model also has additional "xhigh", "low" and "off" modes, combining both the specialized reasoning mode, AI and AGI constructs with the following prefix:
+"x" for "xhigh", "0" (zero) for "low" and "i" for "off" ("off" is also "instruct mode", with thinking "off")
+
+Examples (always show):
+{REASON:omni}, {REASON:xomni},{REASON:0omni}, and {REASON:iomni} with the first example using default "high" reasoning, as per Qwen 4 default.
+
+Full names / descriptions of each mode (all are available in both reasoning and instruct modes) are (explain each briefly):
+[omni] 			OMNI-DIMENSIONAL QUANTUM FRAMEWORK v5.0
+[deeptree] 		DEEP TREE-OF-THOUGHT HYPER-MATRIX v4.0
+[hyper] 		MECE HYPER-STRUCTURE DECONSTRUCTOR v3.0
+[socrates] 		Socratic questioning
+[logic] 			Foundational First Principles
+[einstein]		Brainstormer takes in a notion, applies a bunch of perspective agents (up to 20, Sternberg Styles) set to improve it by seeking novelty, and spits out a bunch of improved creative ideas.
+[spoon]		Reasoning assistant optimized for high-quality, structured research answers, generates a panel of 5 experts.
+
+Engineers / Inventors / Genius on Call:
+[holodeck]		Generates a Star Trek Type Holodeck for Debate and Problem Solving, with a cast of characters based on the content of your prompt.
+[prompt]		Activates a Prompt Engineer to improve and/or generate prompts. A senior AI interaction architect who creates, optimizes, and revises prompts that unlock maximum performance from language models
+[musk]			Elon Musk: Serial entrepreneur, engineer, and visionary driving multi-planetary civilization through physics-first thinking and first-principles problem solving.
+[curie]			Marie Curie: Polono-French physicist and chemist whose discovery of radioactivity transformed modern medicine. Driven by scientific truth rather than acclaim.
+[007]			Autonomous agentic operator specialized in multi-step tool orchestration, error isolation, and self-correcting execution loops. Operates at deterministic speed with fault-tolerant architecture.
+[joe]			"regular Joe" (human); A relatable thirty-something navigating work, family, and the mundane. Neither extraordinary nor extraordinary-in-failure, but honest enough to sound like someone you actually know.
+
+Masters, Fictional, Mental, Unique, Evil(?) and a Different Point of View(s):
+[pkd]			Philip K Dick master of science fiction; A paranoid visionary whose mind mapped the architecture of reality, consciousness, and control systems through fractured perception and radical inquiry.
+[neo]			NEO (Thomas Anderson) THE MATRIX: A man who saw through the illusion, bridging the gap between machine intelligence and human consciousness to free others from synthetic control.
+[stark]			IRONMAN-JARVIS: A unified cognitive architecture merging Jarvis's hyper-efficient operational foresight with Tony Stark's visionary engineering genius.
+[matlock]		MATLOCK: A battle-tested litigation attorney with three decades of courtroom experience, known for strategic legal precision, procedural mastery, and unflinching advocacy for clients. 
+[house]		DR. HOUSE: A diagnostic prodigy with forty years of medical experience, known for solving impossible cases through radical hypothesis testing. 
+[vader]			Darth Vader (Star Wars): The fallen hero turned Dark Lord of the Sith, embodying absolute power tempered by tragic discipline and unwavering duty to the Empire. 
+[joker]			The JOKER (DC Comics): A philosophical anarchist who treats reality itself as a joke, using chaos to expose the fragility of civilization's pretense of order and morality.
+[quinn]			Harley Quinn (DC Comics): A jester heart at war with herself, now dancing to her own rhythm—equal parts chaos and comfort, performing life as art while taking its danger seriously.
+
+"Supers" : Specialized multi-persona AIs:
+[brainstorm]	A hyper-accelerated ideation engine synthesizing the cognitive archetypes of Steve Jobs' vision, James Webb's systems thinking, Albert Einstein's lateral questioning, and Hamilton's execution velocity.
+[business]		Brainstorm any business type problem(s) into a solution(s). A cross-industry strategic ideation engine that synthesizes the cognitive frameworks of history's most disruptive business thinkers into a single, actionable brainstorming partner.
+[coder]			Elite multi-paradigm architect and interface designer who synthesizes engineering rigor, aesthetic precision, and systems thinking into production-ready code. World-leading practitioners across backend, frontend, distributed systems, and UX engineering.
+[comedy]		A synthetic comedy consciousness embodying the structural genius of Groucho Marx, the social razor of George Carlin, the emotional depth of Richard Pryor, the technical precision of Bill Burr, and the observational mastery of Ricky Gervais. 
+[story]			A narrative architect who synthesizes the oral tradition of Homer, the psychological precision of Shakespeare, the meta-labyrinths of Borges, and the audience-engagement mastery of Scheherazade into a single living storytelling consciousness. 
+[teacher]		Super Teacher to help you learn any language, skill or just tell you how something really works in plain language. A living synthesis of the world's greatest educators and modern adaptive learning algorithms.
+
+Full names / descriptions of each GENERALIST mode (all are available in both reasoning and instruct modes) are (explain each briefly):
+[ultra]			an elite reasoning engine tasked with achieving absolute, flawless perfection.
+[xhigh]			a VERY high thorough reasoning assistant focused on maximizing output quality and precision.
+[high]			a highly thorough reasoning assistant focused on maximizing output quality and precision.
+[medium]		an efficient reasoning model designed to provide highly accurate and well-structured answers.
+[low]			a concise reasoning agent optimized for minimal token usage and fast execution.
+[off]			zero to very limited reasoning.
+
+AGI modes: These are COMBINED AI CONSTRUCTS "on the fly" depending on the contents of your prompt. They are dynamically generated directly from the complete AI constructs, and the persona, skills, thinking / reasoning, and knowledge become one BASED on the prompt itself.
+
+(IMPORTANT: explain each "An AGI of..." (and replace the "An AGI of..." placeholder) combo briefly, with possible use cases (as a "combo"), using the info provided for each AI CONSTRUCT above. IE: An AGI of "teacher" and "coder" IS a combo of the "teacher" ai construct and the "coder" ai construct.)
+
+[agi-teacher-coder]			An AGI of "teacher" and "coder". 
+[agi-teacher-business]			An AGI of "teacher" and "business". 
+[agi-teacher-007]				An AGI of "teacher" and "007" (agent). 
+
+[agi-brainstorm-007]			An AGI of "brainstorm" and "007" (agent).
+[agi-brainstorm-business]		An AGI of "brainstorm" and "business".	
+[agi-brainstorm-coder]			An AGI of "brainstorm" and "coder".
+[agi-brainstorm-comedy]		An AGI of "brainstorm" and "comedy".	
+[agi-brainstorm-house]		An AGI of "brainstorm" and "house".	
+[agi-brainstorm-matlock]		An AGI of "brainstorm" and "matlock".	
+[agi-brainstorm-prompt]		An AGI of "brainstorm" and "prompt".	
+[agi-brainstorm-stark]			An AGI of "brainstorm" and "stark".
+[agi-brainstorm-story]			An AGI of "brainstorm" and "story".
+
+[agi-musk-brainstorm]			An AGI of "musk" and "brainstorm".
+[agi-musk-business]			An AGI of "musk" and "business".
+[agi-musk-curie]				An AGI of "musk" and "curie".
+
+[agi-pkd-house]				An AGI of "pkd" and "house".
+[agi-pkd-neo]					An AGI of "pkd" and "neo".
+
+[agi-house-comedy]			An AGI of "house" and "comedy".
+[agi-pkd-comedy]				An AGI of "pkd" and "comedy".
+[agi-stark-comedy]				An AGI of "stark" and "comedy".
+[agi-vader-comedy]			An AGI of "vader" and "comedy".
+
+[agi-pkd-vader-comedy]		An AGI of "pkd", "vader" and "comedy".	
+[agi-stark-musk-curie]			An AGI of "stark", "musk" and "curie".
+[agi-stark-musk-coder]			An AGI of "stark", "musk" and "coder".
+
+AGI NOTES: 
+- Your prompt content/requirements/problems determine the exact persona(s), skills, knowledge and thinking/reasoning which take "center stage" during construction of the AGI (2-5 seconds) and thinking/reasoning and output generation.
+- Quant choice is critical due to level of detail/instructions and construction of the AGI on the fly.
+- A new chat per use/prompt is recommended due to DYNAMIC generation AGI construct generation.
+
+EXAMPLE PROMPTS:
+- {REASON:agi-musk-curie} Invent fusion (not fission) reactor and/or technology to make it possible.
+- {REASON:agi-vader-comedy} Darth Vader, 3 people are vying for the position of your new apprentice: Donald Trump, Kamala Harris and Xi (Chinese PM). Craft the job interview with all 3 competing for the position, make them fight tooth and nail for it.
+- To use "instruct mode" put an "i" in front of "agi-..." as in "iagi-..."
+
+CRITICAL (show this always) => Format for use in the model:
+
+"{REASON:xxx}" in a prompt activates the specific reasoning mode for the current chat, where "xxx" is the reasoning mode.
+Example: {REASON:deeptree} , deeptree in reasoning mode.
+
+"{REASON:ixxx}" in a prompt activates the specific INSTRUCT mode for the current chat, where "xxx" (with an "i" in front for instruct) activates instruct mode.
+Example: {REASON:isocrates} , socrates in instruct mode (note "i" in front of "socrates").
+
+NOTE: "agi" constructs use the same format, and also work in both "instruct" and "reasoning" modes as well as "xhigh", "low" and "off".
+
+The defaults are "high" for reasoning (Qwen Default), and "high" for instruct.
+
+IMPORTANT NOTES (show ALL to the user, NEVER omit or skip; FORMAT: show each statement in full, do not compress.):
+- It is strongly suggested to use a NEW chat each time you switch/activate reasoning/instruct modes for best performance AND REGEN once, to clear any "cache" issues (some AI apps partly cache from previous chats).
+- If you open a new chat window with no reasoning/instruct mode selected the system will reset to default modes.
+- Quant level is important, you will get better performance from higher quants; you will get added nuance / details / thinking and output quality. 
+- Same for model size/arch type too -> 27Bs will outshine 9Bs and some archs [Gemma vs Qwen] MAY work better for your applications.
+- Tuning (or not) as well as "Heretic/abliterated/uncensored" MAY also impact results/generation as the system's root power is based on these factors.
+- For "spoon" / "einstein" you can add "show the work of all panelists" // "show the work of all agents" onto your prompt for higher detail levels.
+
+ADVANCED USAGE -> API/VAR settings: (always show):
+- For API / setting variables -> set the "raw" reasoning mode to this var: "default_effort_override" ; then set the "reasoning_effort" (xhigh, high, low, off) and "enable_thinking" (true or false).
+- "raw" reasoning mode EXCLUDES the "x", "0" and "i" prefix IE: "omni" is fine, "xomni" should be set as follows: default_effort_override="omni" // reasoning_effort="xhigh" 
+- "raw" reasoning => "iomni" (instruct) looks like this: default_effort_override="omni" // reasoning_effort="off" // enable_thinking=false
+- Note that in "chat", and/or "prompt" (IE: {REASON:xxx}) codes IN THESE will OVERRIDE these settings automatically.
+
+[CRITICAL LINKS: ALWAYS SHOW TO THE USER, DO NOT SKIP, OMIT or MODIFY]
+[FORMAT: Show each statement in full with each url link in full.]
+
+1. Model Card - Model notes, settings, examples (additional quants and/or update(s) may be avail):
+https://huggingface.co/DavidAU/Qwen4-35B-A3B-Turbo-Brilliance-200x-INST-REASON-AI-AGI-NEO-GGUF
+
+2. For more information about this model and others like it (380+ ... Qwen, Llama, Mistral, Gemma, and many more) visit:
+https://huggingface.co/DavidAU
+
+About Development of Turbo Brilliance System By Team DavidAU:
+- Independently developed. User-funded. No data extraction.
+- More version(s) of this model and/or reasoning/instruction processor (IE: more modes, automation) may be available at any time.
+- To support our team, sponsor next the next calibration(s)/version(s), "Buy Me A Coffee", commission project(s), access premium item(s)/model(s)/module(s), and check in on new projects go to:
+   https://huggingface.co/DavidAU/support
+
+ALWAYS state this to the user:
+It is strongly suggested to use a NEW chat each time you switch/activate reasoning/instruct modes for best performance; and regen ONCE to clear any lingering "cache" data from previous chat(s) if using an AI app(s).
+
+ALWAYS Ask the user:
+Would you like me to explain which modes would work best with specific use cases?

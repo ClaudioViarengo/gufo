@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "src/runtime/cache/streaming.hpp"
+#include "src/runtime/hip/admission_query.hpp"
 #include "src/runtime/hip/committed_backing.hpp"
 #include "src/runtime/hip/copy_engine.hpp"
 #include "src/runtime/hip/heap_placement.hpp"
@@ -140,6 +141,7 @@ CreateHipComponentCacheResources(std::unique_ptr<cache::Adapter> adapter,
       // A registration was charged to the device heap; later segments are
       // checked against the reserve before they are committed.
       bool charged{};
+      bool reported_pageable{};
     };
     const auto limited = std::make_shared<Limited>();
     backing->growth_limit = [limited]() -> const char* {
@@ -183,15 +185,20 @@ CreateHipComponentCacheResources(std::unique_ptr<cache::Adapter> adapter,
             allocation.block_bytes, allocation.metadata_bytes, segment,
             [limited, refuse, hooks, lends,
              weak = std::weak_ptr<Backing>(backing)](std::size_t bytes) {
-              // Payloads that share session pages hold this part of the
-              // budget. The capture evicts and asks again, so no latch: the
-              // answer changes with the next eviction.
-              if (const auto owner = weak.lock();
-                  owner && owner->pool &&
-                  owner->pool->CommittedBytes() + bytes +
-                          owner->shared_bytes.load(std::memory_order_relaxed) >
-                      owner->payload_capacity)
-                return false;
+              // CommittedBytes is the block frontier, including holes left
+              // by Surrender. Charging those holes again would permanently
+              // prevent a full pool from recovering. Growth and surrender
+              // hold the same lock here. Recheck both reserves on every fill.
+              const auto owner = weak.lock();
+              std::size_t resident = 0;
+              if (owner && owner->pool) {
+                resident = owner->pool->CommittedBytes() -
+                           owner->pool->SurrenderedBytes();
+                if (resident + bytes +
+                        owner->shared_bytes.load(std::memory_order_relaxed) >
+                    owner->payload_capacity)
+                  return false;
+              }
               const std::lock_guard lock(limited->mutex);
               if (limited->active &&
                   std::chrono::steady_clock::now() - limited->refused <
@@ -205,15 +212,13 @@ CreateHipComponentCacheResources(std::unique_ptr<cache::Adapter> adapter,
                         " host_headroom_bytes=" + std::to_string(ceiling));
               // Pinned host pages beside state pages: within the cache's own
               // share, as without state pages. Only state pages borrow.
-              if (const auto owner = weak.lock();
-                  lends && owner && owner->pool &&
-                  owner->pool->CommittedBytes() + bytes >
+              if (lends && owner && owner->pool &&
+                  resident + bytes >
                       mem::StateLedger::Process().LenderGrantBytes())
                 return refuse(
                     "own_share",
                     "segment_bytes=" + std::to_string(bytes) +
-                        " committed_bytes=" +
-                        std::to_string(owner->pool->CommittedBytes()));
+                        " resident_bytes=" + std::to_string(resident));
               if (!limited->charged)
                 return true;
               // On a charging host, refuse before committing and registering
@@ -291,6 +296,33 @@ CreateHipComponentCacheResources(std::unique_ptr<cache::Adapter> adapter,
             [weak = std::weak_ptr<Backing>(backing)]() -> std::size_t {
               const auto owner = weak.lock();
               return owner && owner->shared ? owner->shared->FreePages() : 0;
+            },
+            [limited, hooks](std::size_t bytes) {
+#if defined(ENGINE_ENABLE_HIP)
+              // A saturated HIP heap reports zero both before and after a
+              // registration. DXGI still charges every mapped host page.
+              // Keep the remaining cache in normal RAM so that rollback,
+              // vision and driver submissions have their dispatch reserve.
+              if (const auto local = QueryDeviceLocalBudget()) {
+                const auto left =
+                    local->budget_bytes -
+                    std::min(local->usage_bytes, local->budget_bytes);
+                if (!HeapFitsAboveReserve(left, bytes)) {
+                  const std::lock_guard lock(limited->mutex);
+                  if (!limited->reported_pageable && hooks.info)
+                    hooks.info(
+                        "event=cache_pageable reason=dispatch_reserve "
+                        "dxgi_usage_bytes=" +
+                        std::to_string(local->usage_bytes) +
+                        " dxgi_budget_bytes=" +
+                        std::to_string(local->budget_bytes) +
+                        " reserve_bytes=" + std::to_string(kDispatchReserve));
+                  limited->reported_pageable = true;
+                  return false;
+                }
+              }
+#endif
+              return true;
             }});
     // Prepare a bounded reserve before readiness. The first shared-prefix
     // capture needs more than one segment; preparing 2 GiB avoids moving

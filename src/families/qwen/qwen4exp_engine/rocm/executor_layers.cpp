@@ -190,6 +190,21 @@ bool Executor::Dense(const DeviceTensor& w, const float* x, float* out,
   if (w.format_state != nullptr) [[unlikely]] {
     return StageLinear(w, {x, n_tokens, 1, nullptr}, out, n_tokens, error_msg);
   }
+  // Only an ordinary, contiguous Q8_0 dense projection. Exclude the
+  // vocabulary head, expert tables and alternate weight layouts.
+  if (n_tokens >= 128 && w.experts == 1 && !w.f16_projection &&
+      w.type == GgmlType::kQ8_0 && &w != &model_->output() && x &&
+      q8t_src_ != x) {
+    // A fused producer may have written only its narrow output. Never
+    // consume a stale FP32 staging buffer or tiled Q8_1 data as a float row.
+    const bool narrow = half_src_ == x;
+    if ((!narrow || (half_rows_ == n_tokens && half_cols_ == w.cols)) &&
+        hybrid.Run("prefill", stream_, w.data, 8,
+                   narrow ? static_cast<const void*>(s_.x_half) : x,
+                   narrow ? (half_bf16_ ? 30 : 1) : 0, out, n_tokens, w.rows,
+                   w.cols))
+      return true;
+  }
   if (&w == &model_->output() && !model_->output_q6k().empty())
     return HeadQ6K(x, out, n_tokens, error_msg);
   if (w.type == GgmlType::kQ4_K) {

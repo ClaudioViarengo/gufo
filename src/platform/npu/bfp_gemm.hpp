@@ -142,8 +142,8 @@ public:
     Run(std::span<const Call>(&call, 1));
   }
 
-  /// With GUFO_NPU_PROFILE set: the NPU's busy time (union of in-flight
-  /// dispatches) since the last call, in ms; 0 otherwise.
+  /// With GUFO_NPU_PROFILE or GUFO_X3_STAGE set: the NPU's busy time (union of
+  /// in-flight dispatches) since the last call, in ms; 0 otherwise.
   double TakeBusyMs();
 
   /// bfp16ebs8 encoding of 8 values: [exponent byte][8 int8 mantissas], value

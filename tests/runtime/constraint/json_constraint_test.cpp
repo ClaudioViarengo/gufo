@@ -495,7 +495,8 @@ void TestTypeUnions() {
   };
   // Constraints apply to their own type; adding alternatives must not drop
   // them.
-  const auto bounded = compile(R"({"type":["string","integer","boolean","null"],
+  const auto bounded =
+      compile(R"({"type":["string","integer","boolean","null"],
     "minLength":2,"maxLength":3,"minimum":2,"maximum":4})");
   for (const auto valid : {R"("ab")", "2", "4", "true", "null"})
     assert(Accepts(*bounded, std::string("{\"x\":") + valid + "}"));

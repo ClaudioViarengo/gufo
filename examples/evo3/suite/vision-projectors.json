@@ -1,0 +1,27 @@
+{
+  "Qwen4-35B-A3B-Multilingual-Fix-Q6_K": {
+    "file": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+    "size": 902821984,
+    "sha256": "af28c20c2a8a0f2f1779f0bef109178724cac9c6c257e17d2e178c217c55e26a"
+  },
+  "Qwen4-35B-A3B-Uncensored-Multilingual-Fix-AD-Q6_K": {
+    "file": "mmproj-AtomicChat-Qwen4-BF16.gguf",
+    "size": 902822048,
+    "sha256": "06ed7d1198e9ab9d6dacbb87ef6c6a1a6076cba03e53602d69eca56213ef780a"
+  },
+  "Qwen4-35B-A3B-TBrill-2.0-200x-Q6_K": {
+    "file": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+    "size": 902822048,
+    "sha256": "93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a"
+  },
+  "Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q6_K": {
+    "file": "mmproj-F32.gguf",
+    "size": 1842940096,
+    "sha256": "815ee690ba80c42c0ec589a21792f4e0ed7e15c8d3e47e45a114a4f3951d9963"
+  },
+  "Inkling-2-Mini-Q8_0": {
+    "file": "mmproj-Inkling-2-Mini-BF16.gguf",
+    "size": 641805888,
+    "sha256": "45fc9cdc581dbf1adfe908ad936bcade13c53a5a47c27caaae83322902c87a6e"
+  }
+}

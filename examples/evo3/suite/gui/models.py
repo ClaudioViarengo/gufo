@@ -1,0 +1,101 @@
+"""Curated UI families, not a claim of compatibility with a selected artifact."""
+
+REASONING_LEVELS = ("auto", "minimal", "low", "medium", "high", "xhigh", "max")
+SPECULATIVE_MODES = {
+    "off": {"label": "Off", "file_field": None, "options_id": None},
+    "mtp": {"label": "MTP", "file_field": "mtp_model", "options_id": None},
+    "dspark": {"label": "DSpark", "file_field": "dspark_model", "options_id": None},
+    "dflash2": {"label": "DFlash2", "file_field": "dflash_model", "options_id": None},
+}
+MODEL_FAMILIES = {
+    "generic": {
+        "label": "Other / existing configuration",
+        "speculative": ("off", "mtp", "dflash2", "dspark"),
+        "reasoning_effort": REASONING_LEVELS,
+        "defaults": {},
+        "hint": "Choose options supported by your model. Gufo checks artifact compatibility when loading.",
+    },
+    "deepseek_v4_flash": {
+        "label": "DeepSeek V4.1 Flash",
+        "speculative": ("off", "dspark"),
+        "reasoning_effort": REASONING_LEVELS,
+        "defaults": {"think": "auto", "reasoning_effort": "auto"},
+        "hint": ("Select the first shard of a DeepSeek V4.1 Flash 1214 GGUF (such as "
+                 "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00001-of-00006.gguf or "
+                 "DeepSeek-V4.1-Flash-1214-UD-Q2_K_XL-00001-of-00007.gguf). For DSpark, select "
+                 "DeepSeek-V4.1-Flash-1214-DSpark-draft-Q2K-Q4K.gguf. Gufo checks compatibility when loading."),
+        "projector_hint": "Select mmproj-BF16.gguf from DeepSeek V4.1 Flash to accept images.",
+        "thinking_hint": ("Auto uses high effort. Set Thinking to Off to disable thinking, or lower the level to "
+                          "shorten it. Clients can override the level per request."),
+    },
+    "inkling_2_mini": {
+        "label": "Inkling 2 Mini",
+        "speculative": ("off", "dflash2", "dspark"),
+        "reasoning_effort": REASONING_LEVELS,
+        "defaults": {"think": "auto", "reasoning_effort": "auto", "context": 0,
+                     "served_model_name": "inkling-2-mini", "temperature": 1.0,
+                     "top_k": 0, "top_p": 1.0, "min_p": 0.0},
+        "hint": ("Use Inkling-2-Mini-UD-Q4_K_XL.gguf. For DFlash2, select Inkling-2-Mini-DFlash2-Q4_K_M.gguf. "
+                 "For DSpark on older Gufo builds, select dspark-Inkling-2-Mini-Q8_0.gguf."),
+        "projector_hint": "Select mmproj-BF16.gguf from Inkling 2 Mini to accept images.",
+        "thinking_off_label": "Lowest effort",
+        "thinking_hint": "Auto uses high effort. Inkling may still emit a short thought at the lowest effort. Clients can override the level per request.",
+    },
+    "nemochonk_nano": {
+        "label": "NemoChonk Nano 95B-A7B",
+        "provider": "nemochonk-nano",
+        "speculative": ("off", "mtp"),
+        "reasoning_effort": REASONING_LEVELS,
+        "defaults": {"think": "auto", "reasoning_effort": "auto",
+                     "served_model_name": "nemochonk-nano-95b-a7b-q4", "temperature": 1.0,
+                     "top_k": 0, "top_p": 1.0, "min_p": 0.005},
+        "hint": ("Keep both Unsloth UD-Q4_K_XL shards together and select "
+                 "NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf."),
+        "projector_hint": "Select mmproj-BF16.gguf from NemoChonk Nano 95B-A7B to accept images.",
+        "draft_hints": {"mtp": "MTP requires mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf."},
+        "thinking_off_label": "Lowest effort",
+        "thinking_hint": ("Auto uses high effort. Gufo maps the levels to low, high and max. "
+                          "NemoChonk may still reason at the lowest effort."),
+    },
+    "qwen38_flash_next": {
+        "label": "Qwen3.8-Flash-Next",
+        "speculative": ("off", "mtp"),
+        "reasoning_effort": REASONING_LEVELS,
+        "defaults": {"think": "on", "reasoning_effort": "auto", "temperature": 1.0,
+                     "top_p": 0.95, "top_k": 20, "min_p": 0.0},
+        "hint": "MTP needs a matching shared Q8_0 sidecar. Gufo checks projector compatibility when loading.",
+    },
+    "qwen38_27b": {
+        "label": "Qwen3.8-27B",
+        "speculative": ("off", "dflash2"),
+        "reasoning_effort": REASONING_LEVELS,
+        "defaults": {"think": "auto", "reasoning_effort": "auto"},
+        "hint": "DFlash2 needs a matching draft and uses Gufo's adaptive defaults. Sampling remains editable.",
+    },
+    "qwen4_35b_a3b": {
+        "label": "Qwen4 35B-A3B",
+        "speculative": ("off", "dflash2", "mtp"),
+        "reasoning_effort": REASONING_LEVELS,
+        "defaults": {"think": "auto", "reasoning_effort": "auto",
+                     "served_model_name": "qwen4-35b-a3b-q4", "temperature": 1.0,
+                     "top_p": 0.95, "top_k": 20, "min_p": 0.0},
+        "hint": ("Use Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf. For DFlash2, select a converted "
+                 "DFlash2 GGUF such as Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf; Gufo loads only GGUF "
+                 "drafts, so RadixArk's safetensors checkpoint must be converted first. MTP drafts "
+                 "with the model's own head: leave the MTP file blank, or select the first shard or "
+                 "mtp-Qwen4-35B-A3B-Q8_0.gguf."),
+        "projector_hint": "Select mmproj-BF16.gguf from Qwen4 35B-A3B to accept images.",
+        "thinking_hint": ("Auto uses high effort. Gufo maps the levels to Qwen4's low, high and xhigh. "
+                          "Clients can override the level per request."),
+        # The weights carry the MTP head, so serve needs no draft file for this mode.
+        "optional_draft_modes": ("mtp",),
+    },
+}
+
+
+def validate_model_settings(settings):
+    family = MODEL_FAMILIES[settings["model_family"]]
+    if settings["speculative"] not in family["speculative"]:
+        raise ValueError(f"{family['label']} does not support {settings['speculative']} speculative decoding.")
+    if settings["reasoning_effort"] not in family["reasoning_effort"]:
+        raise ValueError(f"Unsupported reasoning level for {family['label']}.")

@@ -10,6 +10,21 @@ namespace gufo::models::qwen {
 bool ProbeQwenGguf(const core::GgufReader& reader) {
   const auto architecture =
       reader.GetMetadataString("general.architecture").value_or("");
+  if (architecture == "qwen3moe") {
+    return reader.GetMetadataFloat32("qwen3moe.rope.freq_base") == 10000000.f &&
+           reader.GetMetadataFloat32(
+               "qwen3moe.attention.layer_norm_rms_epsilon") == 1e-6f &&
+           reader.GetMetadataUint64("qwen3moe.attention.key_length") == 128 &&
+           reader.GetMetadataUint64("qwen3moe.attention.value_length") == 128 &&
+           reader.GetMetadataUint64("qwen3moe.block_count") == 67 &&
+           reader.GetMetadataUint64("qwen3moe.embedding_length") == 2048 &&
+           reader.GetMetadataUint64("qwen3moe.attention.head_count") == 32 &&
+           reader.GetMetadataUint64("qwen3moe.attention.head_count_kv") == 4 &&
+           reader.GetMetadataUint64("qwen3moe.expert_count") == 128 &&
+           reader.GetMetadataUint64("qwen3moe.expert_used_count") == 8 &&
+           reader.GetMetadataUint64("qwen3moe.expert_feed_forward_length") ==
+               768;
+  }
   if (architecture == "qwen4exp") {
     return false;
   }

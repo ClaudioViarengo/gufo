@@ -1,0 +1,31 @@
+<section class="server-toolbar" aria-label="Model server" data-i18n-aria-label="Model server">
+  <div class="preset-selector">
+    <div class="preset-caption"><label for="preset-select" data-i18n="Model preset">Model preset</label>
+      <span id="saved-state" role="status"></span>
+    </div>
+    <select id="preset-select"></select>
+  </div>
+  <div class="preset-controls">
+    <button type="button" id="save-button" data-i18n="Save changes">Save changes</button>
+    <details class="preset-menu" id="preset-menu">
+      <summary aria-label="Preset options" data-i18n-aria-label="Preset options" title="Preset options" data-i18n-title="Preset options">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
+      </summary>
+      <div class="menu-items">
+        <button type="button" id="save-as-preset" data-i18n="Save as…">Save as…</button>
+        <button type="button" id="rename-preset" data-i18n="Rename">Rename</button>
+        <button type="button" id="export-presets" data-i18n="Export presets">Export presets</button>
+        <button type="button" id="import-presets" data-i18n="Import presets">Import presets</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+        <button type="button" id="clear-settings" disabled data-i18n="Reset fields">Reset fields</button>
+        <button type="button" id="delete-preset" data-i18n="Delete preset">Delete preset</button>
+      </div>
+    </details>
+  </div>
+  <div class="server-controls">
+    <span id="status" role="status" class="status stopped" data-i18n="Checking…">Checking…</span>
+    <button type="button" id="stop-button" class="stop" hidden disabled><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor"/></svg><span data-i18n="Stop server">Stop server</span></button>
+    <button type="submit" id="start-button" class="primary" disabled><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><path d="M3 1.5v13L14 8z" fill="currentColor"/></svg><span data-i18n="Start server">Start server</span></button>
+  </div>
+</section>
+<div class="launch-messages"><p id="next-launch-note" class="hint" hidden></p><p id="runtime-note" class="hint" hidden></p></div>

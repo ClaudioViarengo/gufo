@@ -47,6 +47,7 @@
 #include "src/serving/api/rerank_api.hpp"
 #include "src/serving/api/responses_logprobs.hpp"
 #include "src/serving/api/sdapi.hpp"
+#include "src/serving/api/turbo_brilliance.hpp"
 #include "src/serving/api/video_api.hpp"
 #include "src/serving/api/websocket_upgrade.hpp"
 #include "src/serving/audio/asr_service.hpp"
@@ -60,7 +61,6 @@
 #include "src/serving/text/sampling_request.hpp"
 #include "src/serving/text/stop_sequences.hpp"
 #include "src/serving/vision/video_jobs/cpp/video_jobs.hpp"
-
 namespace gufo::server {
 namespace {
 
@@ -966,6 +966,7 @@ std::optional<HttpResponse> DecodeCompatibilityChat(
       };
   if (auto error = DecodeChatRequest(api, req.body, environment, decoded))
     return error;
+  ApplyTurbo(decoded->chat, b.model_path(), req);
   return std::nullopt;
 }
 

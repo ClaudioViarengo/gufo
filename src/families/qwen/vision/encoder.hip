@@ -1,3 +1,6 @@
+#include <unordered_set>
+#include <gufo/ext/experimental/hybrid.hpp>
+
 #include <hip/hip_bfloat16.h>
 #include <hip/hip_runtime.h>
 #include <hipblas/hipblas.h>
@@ -400,6 +403,7 @@ std::uint16_t ToBf16(float value) {
 }  // namespace
 
 struct Encoder::Impl {
+  ::gufo::hybrid::Projection hybrid;
   std::unique_ptr<core::GgufReader> reader;
   std::uint32_t output_width;
   std::string identity;
@@ -482,6 +486,8 @@ struct Encoder::Impl {
     wake.notify_one();
   }
 
+  std::unordered_set<std::string> narrow_on_upload;
+
   Impl(const std::filesystem::path& path, std::uint32_t width)
       : output_width(width) {
     std::string error;
@@ -539,13 +545,17 @@ struct Encoder::Impl {
                              std::initializer_list<std::uint64_t> shape,
                              core::GgmlType type) {
       const auto* tensor = reader->FindTensor(name);
+      const bool narrow = tensor && type == core::GgmlType::kBF16 &&
+                          tensor->type == core::GgmlType::kF32;
+      if (narrow)
+        narrow_on_upload.emplace(name);
       if (tensor == nullptr ||
           tensor->dimensions != std::vector<std::uint64_t>(shape) ||
-          tensor->type != type) {
+          (tensor->type != type && !narrow)) {
         throw std::invalid_argument("invalid BF16 Qwen vision tensor: " + name);
       }
       const auto bytes =
-          tensor->ElementCount() * (type == core::GgmlType::kF32 ? 4 : 2);
+          tensor->ElementCount() * (tensor->type == core::GgmlType::kF32 ? 4 : 2);
       const auto address = reinterpret_cast<std::uintptr_t>(tensor->data);
       const bool mapped = std::any_of(
           reader->GetMappedRegions().begin(), reader->GetMappedRegions().end(),
@@ -627,11 +637,20 @@ struct Encoder::Impl {
       if (tensor.name == "v.patch_embd.weight" ||
           tensor.name == "v.patch_embd.weight.1")
         continue;
-      const std::size_t bytes =
-          tensor.ElementCount() * (tensor.type == core::GgmlType::kF32 ? 4 : 2);
+      const bool narrow = narrow_on_upload.contains(std::string(tensor.name));
+      const std::size_t bytes = tensor.ElementCount() *
+          (tensor.type == core::GgmlType::kF32 && !narrow ? 4 : 2);
       Allocation buffer = Allocation::Weight(bytes);
       bytes_uploaded += bytes;
-      upload.Copy(buffer.data, tensor.data, bytes);
+      if (narrow) {
+        const auto* src = static_cast<const float*>(tensor.data);
+        std::vector<std::uint16_t> converted(tensor.ElementCount());
+        std::transform(src, src + converted.size(), converted.begin(),
+                       [](float x) { return ToBf16(x); });
+        upload.Copy(buffer.data, converted.data(), bytes);
+      } else {
+        upload.Copy(buffer.data, tensor.data, bytes);
+      }
       weights.emplace(tensor.name, std::move(buffer));
     }
     const auto* first = static_cast<const float*>(
@@ -668,6 +687,9 @@ struct Encoder::Impl {
   void Gemm(const std::string& weight, const Bf16* input, float* output,
             unsigned rows, unsigned out, unsigned in) {
     const auto* w = weights.at(weight).data;
+    if (weight == "mm.2.weight" &&
+        hybrid.Run("vision", stream, w, 30, input, 30, output, rows, out, in))
+      return;
     if (lt->RunBf16(w, input, output, rows, out, in, stream))
       return;
     constexpr float alpha = 1, beta = 0;

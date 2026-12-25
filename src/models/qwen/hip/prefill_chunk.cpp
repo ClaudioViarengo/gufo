@@ -6,6 +6,7 @@
 #include <gufo/ext/experimental/hip_utils.hpp>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 
 #include "src/families/qwen/hip_common/attention_policy.hpp"
 #include "src/families/qwen/hip_common/gemm_route.hpp"
@@ -518,9 +519,38 @@ tokenization::TokenId QwenGpuExecutor::ForwardPromptChunkImpl(
       gemm_weight(layer.attn_qkv, arena_.d_scratch_bf16, arena_.d_normed,
                   arena_.d_ssm_qkv, ssm_qkv_size, hidden_size,
                   arena_.d_scratch_q8_act);
-      gemm_weight(layer.attn_gate, arena_.d_scratch_bf16, arena_.d_normed,
-                  arena_.d_ssm_gate, ssm_inner_size, hidden_size,
-                  arena_.d_scratch_q8_act);
+      // Only offload the first recurrent gate. In the fused Q8_1 route
+      // d_scratch_bf16 was never written. Recreate the dense RMSNorm rows
+      // from the same hidden state without disturbing the tiled GPU input.
+      bool gate_done = false;
+      if (!Adapted && l == 0 && batch_size >= 128 &&
+          layer.attn_gate.type == core::GgmlType::kQ6_K) {
+        static const bool offload = [] {
+          const auto* stage = std::getenv("GUFO_X3_STAGE");
+          return stage && (std::string_view(stage) == "prefill" ||
+                           std::string_view(stage) == "prefill_vision");
+        }();
+        if (offload) {
+          if (!half_prefill && norm_feeds_q8_only) {
+            LaunchBatchedRMSNorm(
+                arena_.d_hidden,
+                static_cast<const float*>(layer.attn_norm.data),
+                arena_.d_normed, arena_.d_scratch_bf16, batch_size, hidden_size,
+                eps, arena_.stream);
+          }
+          gate_done = hybrid_.Run(
+              "prefill", arena_.stream, layer.attn_gate.data,
+              static_cast<int>(layer.attn_gate.type), arena_.d_scratch_bf16,
+              static_cast<int>(half_prefill ? core::GgmlType::kF16
+                                            : core::GgmlType::kBF16),
+              arena_.d_ssm_gate, batch_size, ssm_inner_size, hidden_size);
+        }
+      }
+      if (!gate_done) {
+        gemm_weight(layer.attn_gate, arena_.d_scratch_bf16, arena_.d_normed,
+                    arena_.d_ssm_gate, ssm_inner_size, hidden_size,
+                    arena_.d_scratch_q8_act);
+      }
       gemm_weight(layer.ssm_alpha, arena_.d_scratch_bf16, arena_.d_normed,
                   arena_.d_alpha_buf, time_step_rank, hidden_size,
                   arena_.d_scratch_q8_act);

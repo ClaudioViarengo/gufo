@@ -1,0 +1,32 @@
+<section class="search-panel" id="x3" aria-labelledby="x3-title">
+  <div class="section-head">
+    <h2 id="x3-title"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span data-i18n="OpenCode search">OpenCode search</span></h2>
+    <span id="x3-search-state" class="muted-status"></span>
+  </div>
+  <div class="search-bar">
+    <label class="check-label"><input type="checkbox" id="x3-auto" disabled><span data-i18n="Index projects on open">Index projects on open</span></label>
+    <label class="check-label"><input type="checkbox" id="x3-prefetch" disabled><span data-i18n="Automatic context retrieval">Automatic context retrieval</span></label>
+    <button type="button" class="quiet" id="x3-resume" hidden data-i18n="Resume indexing">Resume indexing</button>
+    <button type="button" class="quiet" id="x3-unload" data-i18n="Pause indexing">Pause indexing</button>
+  </div>
+  <details id="x3-project-options" class="fold">
+    <summary><span data-i18n="Project index">Project index</span><span id="x3-index-status"></span></summary>
+    <div class="fold-body">
+      <div class="field-grid">
+        <div><label for="x3-projects" data-i18n="Open projects">Open projects</label><select id="x3-projects"></select><button id="x3-follow" type="button" class="quiet" data-i18n="Follow OpenCode" hidden>Follow OpenCode</button></div>
+        <div class="local-action"><label for="x3-folder" data-i18n="Project folder">Project folder</label><div class="path-row"><input id="x3-folder" type="text" autocomplete="off"><button type="button" data-browse="x3-folder" data-kind="folder" data-i18n="Browse">Browse</button></div></div>
+      </div>
+      <div class="search-bar local-action">
+        <label class="check-label"><input id="x3-include" type="checkbox" disabled><span data-i18n="Include this folder">Include this folder</span></label>
+        <button type="button" id="x3-index" data-i18n="Reindex">Reindex</button>
+      </div>
+      <div class="local-action">
+        <label for="x3-query" data-i18n="Search the index">Search the index</label>
+        <div class="path-row"><input id="x3-query" maxlength="500" type="search"><button type="button" id="x3-search" data-i18n="Search">Search</button></div>
+        <pre id="x3-results" hidden></pre>
+      </div>
+      <p class="hint" id="x3-files"></p>
+    </div>
+  </details>
+  <p id="x3-msg" class="notice" role="status" hidden></p>
+</section>

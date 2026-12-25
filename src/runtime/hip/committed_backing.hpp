@@ -126,6 +126,9 @@ struct BackingPoolConfig {
   // a shed can satisfy a borrower without freeing a page of this pool;
   // lending stops evicting once the state pool gained what was asked.
   std::function<std::size_t()> state_pool_free_pages;
+  // False keeps an admitted host segment pageable. The transfer path
+  // already supports ordinary host memory. No change to its ledger charge.
+  std::function<bool(std::size_t)> register_segment{};
 };
 
 class CommittedBackingPool {

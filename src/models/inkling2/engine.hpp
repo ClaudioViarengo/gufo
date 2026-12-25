@@ -199,6 +199,8 @@ public:
   [[nodiscard]] const ::gufo::hip::DeviceLoraModel& lora_model() const;
 
   [[nodiscard]] const Inkling2Config& config() const { return weights_.config; }
+  /// Best steady step already timed by the prefetch calibration.
+  [[nodiscard]] double decode_step_ms() const { return decode_step_ms_; }
   [[nodiscard]] std::size_t weight_bytes() const { return weight_bytes_; }
   [[nodiscard]] std::size_t session_bytes() const;
   /// The part of session_bytes() in demand-mapped regions (0 without them).
@@ -430,6 +432,7 @@ private:
   [[nodiscard]] StateLayout DeclareState() const;
   /// Measures whether the decode weight prefetch pays on this device and
   /// keeps it only then.
+  double decode_step_ms_ = 0;
   void CalibrateDecodePrefetch();
   struct Impl;
   std::unique_ptr<Impl> impl_;

@@ -1,0 +1,26 @@
+<details class="fold tuning" id="tuning">
+  <summary><span data-i18n="Benchmark and tuning">Benchmark and tuning</span></summary>
+  <div class="fold-body tuning-body">
+    <div>
+      <h3 data-i18n="Shared prefix benchmark">Shared prefix benchmark</h3>
+      <label for="pf-size" data-i18n="Test context">Test context</label>
+      <div class="path-row">
+        <select id="pf-size"><option value="4096">4K</option><option value="102400" selected>100K</option><option value="196608">192K</option><option value="262144">256K</option></select>
+        <button type="button" class="primary" id="pf-run" disabled data-i18n="Run test">Run test</button>
+        <button type="button" class="stop" id="pf-stop" hidden data-i18n="Cancel test">Cancel test</button>
+      </div>
+      <p id="pf-progress" role="status"></p>
+      <p class="hint" data-i18n="The test uses the running model and may replace the prompt cache.">The test uses the running model and may replace the prompt cache.</p>
+      <div class="search-bar"><button type="button" id="pf-results-link" data-i18n="View results">View results</button><button type="button" id="x3-plan" class="quiet" data-i18n="Export test plan">Export test plan</button></div>
+    </div>
+    <div>
+      <h3 data-i18n="Auto tune">Auto tune</h3>
+      <label for="pf-peak" data-i18n="Peak input">Peak input</label>
+      <div class="path-row">
+        <select id="pf-peak"><option value="0" data-i18n="Recent peak">Recent peak</option><option value="102400">100K</option><option value="166000">166K</option><option value="196608">192K</option><option value="253952">248K</option></select>
+        <button type="button" id="pf-apply" disabled data-i18n="Apply">Apply</button>
+      </div>
+      <p id="pf-plan"></p><div id="pf-diff"></div><p class="hint" id="pf-basis"></p>
+    </div>
+  </div>
+</details>

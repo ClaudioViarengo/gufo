@@ -185,7 +185,8 @@ struct BfpGemm::Impl {
   std::mutex lane_mutex;
   std::condition_variable lane_free;
   bool profile{std::getenv("GUFO_NPU_PROFILE") != nullptr};
-  // NPU busy time: the union of in-flight dispatches (profile only).
+  bool measure{profile || std::getenv("GUFO_X3_STAGE") != nullptr};
+  // NPU busy time: the union of in-flight dispatches (profile or X3).
   std::mutex busy_mutex;
   int inflight{};
   std::chrono::steady_clock::time_point busy_since;
@@ -860,10 +861,10 @@ struct BfpGemm::Impl {
       Stream(md, ins, scalars);
       const double t_pack = us(t);
       t = Clock::now();
-      if (profile)
+      if (measure)
         Begin();
       md.program.Start(ins, {&lane->a, &arena, &lane->c}).Wait();
-      if (profile)
+      if (measure)
         End();
       const double t_npu = us(t);
       t = Clock::now();

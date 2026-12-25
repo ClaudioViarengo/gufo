@@ -95,14 +95,23 @@ std::string TemplateSha256(std::string_view value) {
 
 bool IsQwen38ReasoningTemplate(std::string_view value) {
   const std::string hash = TemplateSha256(value);
-  return hash == QwenChatTemplate::OfficialTemplateSha256() ||
+  // Official Qwen3.8 template with the single trailing LF in
+  // reference/chat_template.jinja.
+  return hash ==
+             "514d5304fcac63bda60e6faf860d5657010cf43cbc4c633c8bf678ee184e7a3"
+             "7" ||
+         hash == QwenChatTemplate::OfficialTemplateSha256() ||
          hash == QwenChatTemplate::OfficialGenerationTemplateSha256() ||
          hash == QwenChatTemplate::UnslothArtifactTemplateSha256();
 }
 
 bool IsQwen4EncodingTemplate(std::string_view value) {
   const std::string hash = TemplateSha256(value);
-  return hash == QwenChatTemplate::OfficialQwen4TemplateSha256() ||
+  // Deckard Q4_K_M uses the Qwen4 assistant/think framing.
+  return hash ==
+             "b07a499bb7903def97ef4a90aedc1f0e7f5f93c8d51422261862ebb4fea9665"
+             "3" ||
+         hash == QwenChatTemplate::OfficialQwen4TemplateSha256() ||
          hash == QwenChatTemplate::UnslothQwen4TemplateSha256() ||
          hash == QwenChatTemplate::GgmlOrgQwen4TemplateSha256();
 }
@@ -1122,7 +1131,7 @@ std::optional<std::string> QwenChatTemplate::Render(
     output.push_back('\n');
 
     const std::string_view thought = Trim(msg.thought);
-    if (msg.role == ChatRole::kAssistant &&
+    if (!options.coder_instruct && msg.role == ChatRole::kAssistant &&
         (options.preserve_thinking || message_index > last_user_index)) {
       output.append("<think>\n");
       AppendContent(output, content_spans, thought);
@@ -1151,7 +1160,9 @@ std::optional<std::string> QwenChatTemplate::Render(
   if (stable_prefix_bytes != nullptr)
     *stable_prefix_bytes = std::min(mutable_reasoning.value_or(output.size()),
                                     final_user_start.value_or(output.size()));
-  if (options.add_generation_prompt)
+  if (options.add_generation_prompt && options.coder_instruct)
+    output.append(kImStart).append("assistant\n");
+  else if (options.add_generation_prompt)
     output.append(GenerationPrompt(options.enable_thinking));
 
   if (output.size() > options.max_output_bytes) {

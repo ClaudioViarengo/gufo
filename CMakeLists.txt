@@ -381,6 +381,7 @@ if (ENGINE_ENABLE_HIP)
     "$<$<PLATFORM_ID:Windows>:${PROJECT_SOURCE_DIR}/src/runtime/hip/copy_engine_windows.cpp>"
     src/runtime/hip/snapshot_copy.hip
     src/runtime/hip/transfer_pool.cpp)
+  target_compile_definitions(gufo_cache_hip PRIVATE ENGINE_ENABLE_HIP=1)
   target_link_libraries(gufo_cache_hip PUBLIC gufo_cache gufo_hip_host hip::host)
   # The copy engine resolves ROCr's functions from the runtime HIP loaded, so
   # it needs only the headers.
@@ -567,6 +568,7 @@ if (ENGINE_ENABLE_HIP)
     src/runtime/lora/low_rank.hip
     src/runtime/lora/steering.hip
     src/runtime/hip/weight_upload.cpp
+    src/runtime/hip/hybrid.cpp
     src/runtime/speculative/speculative_verifier.cpp
   )
   target_compile_definitions(gufo_core PUBLIC ENGINE_ENABLE_HIP=1)

@@ -76,7 +76,8 @@ struct Fixture {
       "rescale_factor":0.00392156862745098,"do_convert_rgb":true,
       "do_normalize":true,"do_rescale":true,"do_resize":true,
       "image_mean":[0.5,0.5,0.5],"image_std":[0.5,0.5,0.5]})");
-    Write(root / "text_encoder/model.safetensors.index.json", R"({"weight_map":{
+    Write(root / "text_encoder/model.safetensors.index.json",
+          R"({"weight_map":{
       "model.language_model.a":"a.safetensors",
       "model.language_model.b":"b.safetensors"}})");
     Tensor(root / "text_encoder/a.safetensors", "model.language_model.a", true);

@@ -3,6 +3,8 @@
 // (build_vit, build_inp, resize_position_embeddings, build_rope_2d,
 // build_patch_merge_permute) at e412c6f.
 #include <hip/hip_fp16.h>
+#include <gufo/ext/experimental/hybrid.hpp>
+
 
 #include <algorithm>
 #include <cmath>
@@ -904,8 +906,11 @@ float HalfToF(uint16_t h) {
 }  // namespace
 
 struct VisionEncoder::Impl {
+  ::gufo::hybrid::Projection hybrid;
   Options opt;
   bool loaded = false;
+  std::unique_ptr<MmprojGguf> pending;
+  size_t weight_bytes = 0;
   float eps = 1e-5f;
   float theta = 10000.f;
   int proj_dim = 0;
@@ -968,6 +973,7 @@ struct VisionEncoder::Impl {
     void* d = nullptr;
     HIPOK(hipMalloc(&d, std::max<size_t>(bytes, 16)));
     allocs.push_back(d);
+    weight_bytes += std::max<size_t>(bytes, 16);
     HIPOK(hipMemcpy(d, host, bytes, hipMemcpyHostToDevice));
     *dev = d;
     return true;
@@ -1195,18 +1201,27 @@ int VisionEncoder::embedding_dim() const {
   return impl_->proj_dim;
 }
 size_t VisionEncoder::device_bytes() const {
-  size_t b = impl_->ws_bytes;
-  return b;  // weights tracked separately by the caller via hipMemGetInfo if
-             // needed
+  return impl_->weight_bytes + impl_->ws_bytes;
 }
 
 bool VisionEncoder::Load(const std::string& path, std::string* err,
                          bool exact_reference) {
+  MmprojGguf g;
+  return g.Open(path, err) && LoadMapped(g, err, exact_reference, false);
+}
+
+bool VisionEncoder::Prepare(const std::string& path, std::string* err) {
+  auto g = std::make_unique<MmprojGguf>();
+  if (!g->Open(path, err) || !LoadMapped(*g, err, false, true))
+    return false;
+  impl_->pending = std::move(g);
+  return true;
+}
+
+bool VisionEncoder::LoadMapped(MmprojGguf& g, std::string* err,
+                               bool exact_reference, bool metadata_only) {
   Impl& m = *impl_;
   m.exact = exact_reference;
-  MmprojGguf g;
-  if (!g.Open(path, err))
-    return false;
   auto fail = [&](const std::string& s) {
     if (err)
       *err = s;
@@ -1244,6 +1259,8 @@ bool VisionEncoder::Load(const std::string& path, std::string* err,
     mean[c] *= 255.f;
     stdv[c] *= 255.f;
   }
+  if (metadata_only)
+    return true;
   if (!m.Upload(mean.data(), 12, reinterpret_cast<const void**>(&m.d_mean255),
                 err))
     return false;
@@ -1322,6 +1339,7 @@ bool VisionEncoder::Load(const std::string& path, std::string* err,
       if (hipMalloc(&d, 3 * kEmbd * sizeof(float)) != hipSuccess)
         return fail("hipMalloc failed for the q/k/v bias");
       m.allocs.push_back(d);
+      m.weight_bytes += 3 * kEmbd * sizeof(float);
       float* b = static_cast<float*>(d);
       if (hipMemcpy(b, L.bq, kEmbd * 4, hipMemcpyDeviceToDevice) !=
               hipSuccess ||
@@ -1373,6 +1391,14 @@ void VisionEncoder::ReleaseWorkspace() {
 
 bool VisionEncoder::Encode(const uint8_t* rgb, int w, int h, hipStream_t s,
                            Result* out, std::string* err) {
+  if (impl_->pending) {
+    // The runner serializes Encode. Keep the mapping until upload succeeds
+    // and discard partial allocations on error so the next image can retry.
+    VisionEncoder ready;
+    if (!ready.LoadMapped(*impl_->pending, err, false, false))
+      return false;
+    impl_.swap(ready.impl_);
+  }
   Impl& m = *impl_;
   if (!m.loaded) {
     if (err)
@@ -1585,7 +1611,9 @@ bool VisionEncoder::Impl::EncodeFast(hipStream_t s, int iw, int ih,
   p2.bias = m.b_proj2;
   p2.C = m.OUT.p;
   p2.ldc = m.proj_dim;
-  m.FastGemm<kFStore>(s, m.proj2, HH, ldm, nt, p2);
+  if (!m.hybrid.Run("vision", s, m.proj2.w, 1, HH, 1, m.OUT.p, nt,
+                    m.proj_dim, m.proj2.k, ldm, int(m.proj2.rowbytes / 2), m.b_proj2))
+    m.FastGemm<kFStore>(s, m.proj2, HH, ldm, nt, p2);
   HIPOK(hipGetLastError());
   return true;
 }
