@@ -4,7 +4,31 @@
 
 Run local language models on a Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) PC and work from a second Windows PC running OpenCode Desktop v2. The server handles generation, image input for compatible models and EmbeddingGemma 2 on the NPU. The client watches authorized project folders, keeps the SQLite FTS5 / FAISS index locally and searches it using the server’s embeddings.
 
-[Full installer](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.7/Gufo-Suite-3.0.0-rc.7-Windows-x64.zip) · [Client only](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.7/Gufo-Suite-3.0.0-rc.7-Client-x64.zip) · [Release and checksums](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.7)
+## RC7 · Remote NPU search
+
+**Update both PCs** for the new remote search checks and dashboard. Wait for active requests to finish. The server counts calls from the time the new launcher starts.
+
+| Package | Use it for |
+| --- | --- |
+| [Windows x64 · 466 MB](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.7/Gufo-Suite-3.0.0-rc.7-Windows-x64.zip) | Server with GPU and NPU runtime, or a client installation using option 2 |
+| [Client x64 · 46 MB](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.7/Gufo-Suite-3.0.0-rc.7-Client-x64.zip) | OpenCode on the second PC, with no local model weights |
+| [Source · 41 MB](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.7/Gufo-Suite-3.0.0-rc.7-Source.zip) | Engine, Windows suite, packaging scripts and tests |
+| [SHA256SUMS.txt](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.7/SHA256SUMS.txt) | Checksums for all three ZIP files |
+
+This is an unsigned [release candidate](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.7). Compare the hash of the downloaded ZIP with the matching line in SHA256SUMS.txt before extracting it.
+
+```powershell
+Get-FileHash .\Gufo-Suite-3.0.0-rc.7-Client-x64.zip -Algorithm SHA256
+```
+
+**Check the connection** by opening a permitted subfolder in OpenCode. Ask the Gufo model to use `gufo_search_project` to locate a function. In **Performance → NPU search → Remote NPU calls**, check the client IP, trigger and status. Indexing and automatic checks are listed separately from explicit model calls.
+
+## Aggiornare il server alla RC7
+
+1. Attendi la fine delle richieste. Chiudi OpenCode sul client ed esegui `%LOCALAPPDATA%\Gufo Client\Stop-Client.cmd`.
+2. Sul server seleziona **Ferma tutto**. Estrai lo ZIP Windows, esegui `Install.cmd`, scegli **1** e poi **0** per riutilizzare i modelli già pronti. Se la RC7 è già installata su disco, basta chiudere e riaprire Gufo.
+3. Per mantenere l’abbinamento esistente, usa lo stesso indirizzo IPv4 del server e premi Invio quando viene proposta la rotazione delle credenziali. Il secondo indirizzo è quello del client. Riavvia il launcher se non si apre automaticamente.
+4. Aggiorna il client come indicato sotto. Ricarica la dashboard del server dopo il riavvio.
 
 ## Aggiornare un client già abbinato
 
@@ -16,9 +40,13 @@ Il client verifica via HTTPS i limiti di contesto, input e output all’avvio e 
 
 ## Ricerca NPU remota
 
-Il client include le sottocartelle dei progetti autorizzati. Restano valide le esclusioni, le regole .gitignore e i controlli sui percorsi. In OpenCode con il provider Gufo, una ricerca NPU con indice FAISS deve precedere l’esplorazione di codice sconosciuto. Il plugin esegue il controllo anche prima di execute e shell quando manca una verifica valida. Le letture dirette di file già noti restano disponibili. Se il progetto non è autorizzato o l’indice non è pronto, l’esplorazione viene bloccata. Apri Client.cmd per gestire le cartelle.
+Il client include le sottocartelle dei progetti autorizzati. Restano valide le esclusioni, le regole `.gitignore` e i controlli sui percorsi. In OpenCode con il provider Gufo, una ricerca NPU con indice FAISS deve precedere l’esplorazione di codice sconosciuto. Il plugin esegue il controllo anche prima di `execute`, `shell`, `grep` e `glob` quando manca una verifica valida. Le letture dirette di file già noti restano disponibili. Se il progetto non è autorizzato o l’indice non è pronto, l’esplorazione viene bloccata. Apri `Client.cmd` per gestire le cartelle.
 
 In **Performance → Ricerca NPU → Chiamate NPU remote** trovi richieste esplicite, verifiche obbligatorie, prefetch, indicizzazione ed errori. I dati sono in memoria dal riavvio. La tabella mostra le ultime 32 richieste con ora, IP, tipo, numero di testi, durata ed esito. Non contiene codice o domande. I client precedenti possono apparire come non classificati. I risultati serviti dalla cache locale del client non generano una nuova richiesta HTTPS.
+
+### Se il contatore resta a zero
+
+Controlla che il progetto sia sotto una cartella autorizzata, che contenga file indicizzabili e che il client abbia terminato la prima scansione. Se vedi solo **Verifica obbligatoria**, il plugin ha fatto il controllo prima di uno strumento. **Strumento del modello** indica una richiesta esplicita. Un risultato dalla cache del client non incrementa questi contatori. Esporta i dati dalla pagina Performance per conservare le misure prima del riavvio.
 
 ## Installazione su due PC
 
@@ -42,12 +70,12 @@ La RC7 usa i percorsi originali dei file compatibili. Controlla prima `%USERPROF
 
 ## Setup and operation
 
-This is an unsigned release candidate. Verify the archive with PowerShell Get-FileHash -Algorithm SHA256 and compare it with SHA256SUMS.txt. Extract the entire archive before installing. Choose one role per PC. Both use a local endpoint at 127.0.0.1:18090. The full installer includes Python, AMD runtime libraries, GUI, search dependencies and test bench. The smaller Client ZIP omits the native engine, GPU runtime, server TLS package and test bench.
+Extract the entire archive before installing. Choose one role per PC. Both use a local endpoint at 127.0.0.1:18090. The full installer includes Python, AMD runtime libraries, GUI, search dependencies and test bench. The smaller Client ZIP omits the native engine, GPU runtime, server TLS package and test bench.
 
 - **Stop all** and **Exit** close the model, NPU search, launcher and HTTPS listener. Automatic startup stays paused until you explicitly reopen Gufo. To switch models while keeping the launcher running use the preset menu and choose **Unload model only**.
 - **Server** — run Install.cmd, choose 1, select a model or skip, then enter the server’s private IPv4. Enter the client IP to request a private-profile firewall rule or configure TCP 18443 manually. The launcher owns the HTTPS listener. Keep it running. Choosing no IP allows local use. For unattended local-only setup on a new PC use Install.cmd --mode server --model tbrill.
 - **Client** — close OpenCode, run the Client installer, supply the transferred pairing file, approve the project roots and reopen OpenCode. Approved folders include their eligible subdirectories. Use the Gufo Client shortcut to start the local bridge. Stop-Client.cmd stops it. Client.cmd lets you change the folder list, pair again and refresh model metadata. Existing independent OpenCode providers are preserved. Avoid running two Gufo bridges on one PC.
-- **Client upgrades** — close OpenCode and run `%LOCALAPPDATA%\Gufo Client\Stop-Client.cmd`. Run Install.cmd from the Client ZIP or choose Client in the full installer. Pairing and project approvals persist. RC6 checks context, input and output limits on startup and every 60 seconds over the paired connection. It backs up changed profiles, requests an OpenCode reload when available and retries offline. Run Verifica.cmd to refresh and inspect Verifica-contesto.txt. Server RC5 is compatible.
+- **Client upgrades** — close OpenCode and run `%LOCALAPPDATA%\Gufo Client\Stop-Client.cmd`. Run Install.cmd from the Client ZIP or choose Client in the full installer. Pairing and project approvals persist. RC7 checks context, input and output limits on startup and every 60 seconds over the paired connection. It backs up changed profiles, requests an OpenCode reload when available and retries offline. Run Verifica.cmd to refresh and inspect Verifica-contesto.txt. RC5 supports context synchronization. Both sides need RC7 for the complete remote search breakdown.
 - **Privacy** — the client sends chat content, images, search queries and eligible source excerpts with relative file names over HTTPS. Indexing can start when an authorized workspace opens. Local exclusions include .gitignore, hidden paths, linked files and common secret patterns. These filters cannot detect every secret. Only authorize projects you can share with the server. Removing permission stops new indexing after restart. The local index cache remains under the client’s cache/projects folder.
 - **Pairing** — the client trusts the supplied server certificate and uses a separate bearer credential. The LAN routes are limited to chat completions, model metadata and embeddings. File access, project leases, admin commands and the dashboard stay local. Keep both configuration folders private. Close the launcher and run Server.cmd to regenerate pairing credentials, change the server IP or disable sharing. Keep the current pairing when prompted to change only the firewall rule. Reopen Gufo and repeat client setup after rotation, an IP change or certificate expiry (one year). Remove the firewall rule Gufo-EVO-X3-HTTPS-18443 when no longer needed.
 - **Search** — Remote clients require a successful NPU and FAISS lookup for unfamiliar code, including shell and execute calls. Known files support direct reads. Authorized roots include eligible descendants and inherited exclusions. Performance → NPU search shows the server’s remote calls separately from local retrieval. Only actual embedding requests are counted. The server cannot see client-side cache hits or the number of matching excerpts.
