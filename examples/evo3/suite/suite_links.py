@@ -1,6 +1,6 @@
 """Configuration generated locally. No credentials or machine paths are shipped."""
 import os,sys,json,hashlib,shutil,subprocess,re,tempfile,threading,time
-from functools import lru_cache
+import model_library as ml
 from pathlib import Path
 from types import SimpleNamespace
 from flask import request,jsonify
@@ -13,7 +13,7 @@ DESKTOP=Path(os.environ['LOCALAPPDATA'])/'Programs/ai.opencode.desktop/opencode-
 X2=Path(os.environ['LOCALAPPDATA'])/'Gufo-EVO-X2'
 PROJECTS=HOME/'Documents/OpenCode'
 BANK=ROOT/'Banco'/'Studio'
-BUNDLE_VERSION='3.0.0-rc.3'
+BUNDLE_VERSION='3.0.0-rc.4'
 
 def bank_file():
     if PORTABLE:return BANK/'studio.py'
@@ -44,20 +44,15 @@ def gguf(path,size):
         with path.open('rb') as f:return f.read(4)==b'GGUF'
     except OSError:return False
 
-@lru_cache(maxsize=32)
-def _projector_digest(path,size,stamp):
-    with path.open('rb') as src:return hashlib.file_digest(src,'sha256').hexdigest()
-
 def verified_projector(model_key,folder,files,specs):
     spec=specs.get(model_key)
     if not spec:return None
     # Similar file names and lengths do not establish which checkpoint owns a projector.
     name=spec['file']
-    for p in dict.fromkeys([folder/name,*files.get(name,[])]):
+    for p in dict.fromkeys([*files.get(name,[]),folder/name]):
         try:
             if not gguf(p,spec['size']):continue
-            stat=p.stat()
-            if _projector_digest(p,stat.st_size,stat.st_mtime_ns)==spec['sha256']:return p
+            if ml.matches(p,spec['size'],spec['sha256']):return p
         except OSError:continue
     return None
 
@@ -68,46 +63,43 @@ def discover(config):
     doc=presets.validate_document(old) if old else presets.new_document(launcher)
     doc['launcher'].update(launcher)
     oldrows=doc['presets']
-    rows=[r for r in oldrows if r['settings'].get('model')]
+    rows=[r for r in oldrows if r['settings'].get('model') or r['id'].startswith(('suite-','evo-'))]
     specs=json.loads((ROOT/"vision-projectors.json").read_bytes())
-    files={}
-    for folder in (ROOT/'models',ROOT/'download',X2/'download',X2/'models',HOME/'.lmstudio/models'):
-        if folder.is_dir():
-            for p in sorted(folder.rglob('*.gguf')):
-                files.setdefault(p.name,[]).append(p)
-    def pick(names,size,near=None):
-        for name in names:
-            options=[near/name] if near else []
-            options+=files.get(name,[])
-            for p in options:
-                if gguf(p,size):return p
-    for k in (lm.TBRILL,lm.STANDARD,lm.DECKARD,lm.INKLING,lm.ATOMIC,lm.TURBO,lm.CODER):
+    import prepare_models as pm
+    files=ml.inventory(ROOT/'models',ROOT/'download',X2/'download',X2/'models')
+    catalog=json.loads((ROOT/'catalog.json').read_bytes())
+    for item in catalog.values():
+        k=item['model']
         family=lm.FAMILIES.get(k,'qwen4_35b_a3b')
-        size={lm.STANDARD:51452973888,lm.ATOMIC:54142177600}.get(k,lm.SIZES.get(k))
-        filename=k+('-00001-of-00002' if k==lm.TBRILL else '')+'.gguf'
-        p=pick([filename],size)
-        if p and k==lm.TBRILL and not lm.valid_model(p):p=None
-        draft=None;vis=None
-        if family=='qwen4_35b_a3b':
-            draft=pick(['Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf'],240356608)
-        if k==lm.STANDARD and (not p or not draft):
-            p=pick([k+'-Standard.gguf'],51929748288)
+        assets=item['files']
+        if item['recipe']:
+            name,_,_,size,digest,*_=pm.variants[item['recipe']]
+            p=ml.locate(files,dict(url=name,size=size,sha=digest))
+        elif k==lm.TBRILL:
+            pair=ml.shards(files,assets[:2])
+            p=pair[0] if pair else None
+        else:
+            p=ml.locate(files,assets[0])
+        draft=next((ml.locate(files,f) for f in assets if '-DFlash2-' in f['url'].split('/')[-1]),None)
+        if k==lm.STANDARD and not p:
+            p=ml.locate(files,dict(url=k+'-Standard.gguf',size=51929748288,
+                sha='0d84cded1b535c2930f961546641fdb596b69db32ab644e798e3b54fc2e0d670'))
             draft=None
-        if not p:continue
-        if k==lm.INKLING:
-            draft=pick([lm.INKLING_DRAFT],300207584,p.parent)
+        existing=next((r for r in rows if r['settings'].get('served_model_name')==k),None)
+        if not p:
+            if existing and Path(existing['settings']['model']).is_relative_to(ml.lm_root()):
+                # Preserve the remaining settings, but never offer an invalid LM Studio model.
+                existing['settings']['model']=''
+            continue
         vis=verified_projector(k,p.parent,files,specs)
         if k in (lm.TBRILL,lm.DECKARD):
             path=ROOT/'turbo'/('model.txt' if k==lm.DECKARD else 'tbrill-model.txt')
             if not path.exists() or path.read_text('utf8')!=str(p):atomic(path,str(p))
-        existing=next((r for r in rows if r['settings'].get('served_model_name')==k),None)
-        if existing and Path(existing['settings']['model']).is_file():
+        if existing:
             settings=existing['settings']
-            previous=Path(settings.get('mmproj') or '')
-            if vis and (not previous.is_file() or previous.name==vis.name):settings['mmproj']=str(vis)
-            elif not vis and (not previous.is_file() or previous.name==specs.get(k,{}).get('file')):
-                settings['mmproj']=''
-            if draft and not settings.get('dflash_model'):settings['dflash_model']=str(draft)
+            settings.update(model=str(p),mmproj=str(vis or ''),dflash_model=str(draft or ''))
+            if not draft and settings.get('speculative')=='dflash2':
+                settings['speculative']='off'
             continue
         ident='suite-'+hashlib.sha256(k.encode()).hexdigest()[:14]
         values=dict(model_family=family,model=str(p),served_model_name=k,
@@ -116,11 +108,11 @@ def discover(config):
                     adaptive_reasoning=k!=lm.CODER,preserve_thinking='off',cache_ram_off=k==lm.CODER,
                     think='off' if k==lm.CODER else 'on',reasoning_effort='auto',
                     speculative='dflash2' if draft else 'off',cache_disk_dir=str(ROOT/'cache'/ident))
-        if existing:existing['settings'].update(values)
-        else:rows.append(dict(id=ident,name=lm.TITLES[k],settings=values))
+        rows.append(dict(id=ident,name=lm.TITLES[k],settings=values))
     if rows:
         doc['presets']=rows
-        if doc['selected_preset'] not in {r['id'] for r in rows}:doc['selected_preset']=rows[0]['id']
+        ready=[r for r in rows if Path(r['settings']['model']).is_file()]
+        if doc['selected_preset'] not in {r['id'] for r in ready}:doc['selected_preset']=(ready or rows)[0]['id']
     doc=presets.validate_document(doc)
     if doc!=old:
         doc['revision']+=1
@@ -213,7 +205,7 @@ def attach(gui,namespace,manager):
             elif action in ('standard','uncensored'):
                 import prepare_models
                 kind=action.capitalize()
-                library=HOME/'.lmstudio/models'
+                library=ml.lm_root()
                 prepare_models.prepare(kind,prepare_models.find_local(kind,library),library)
             if action!='embedding':
                 discover(app.settings_file)

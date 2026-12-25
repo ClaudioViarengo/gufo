@@ -1,4 +1,5 @@
 """Prepare only the verified Multilingual Fix releases, without starting Gufo."""
+import model_library as ml
 import json, argparse, hashlib, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -29,10 +30,8 @@ vision_hash = '06ed7d1198e9ab9d6dacbb87ef6c6a1a6076cba03e53602d69eca56213ef780a'
 system = Path(os.environ['SystemRoot'])/'System32'
 
 def verify(path, expected):
-    print('SHA-256 |',path.name,flush=True)
-    with path.open('rb') as stream:
-        if hashlib.file_digest(stream,'sha256').hexdigest() != expected:
-            raise ValueError(f'Unsupported or damaged file: {path}')
+    if not ml.matches(path,path.stat().st_size,expected):
+        raise ValueError(f'Unsupported or damaged file: {path}')
     return path
 
 def materialize(target, size, digest, variant, source):
@@ -48,9 +47,6 @@ def materialize(target, size, digest, variant, source):
                             source,out,variant],check=True)
         verify(out,digest).rename(target)  # Windows refuses to replace an existing file
     return target
-
-def companion(folder,name):
-    return next((d/name for d in (folder,legacy,library) if (d/name).is_file()),library/name)
 
 sources=json.loads((root/'huggingface.json').read_text('utf-8-sig'))
 cache=library/'sources'
@@ -86,27 +82,21 @@ def fetch(item):
     return target
 
 def find_local(kind,directory):
-    name,source_size,_,size,*_=variants[kind]
-    candidates=[library/kind/name,legacy/name,library/name,directory/name]
-    candidates.extend(sorted(directory.rglob(name)) if directory.is_dir() else [])
-    return next((p for p in candidates if p.is_file() and p.stat().st_size in (source_size,size)),None)
+    name,source_size,source_hash,size,digest,*_=variants[kind]
+    files=ml.inventory(directory,library,root/'download',legacy)
+    # A ready conversion takes precedence over its unconverted source.
+    for length,expected in [(size,digest),(source_size,source_hash)]:
+        path=ml.locate(files,dict(url=name,size=length,sha=expected))
+        if path:return path
+    return None
 
 def find_vision(kind,path,directory):
-    projector=variants[kind][-2]
+    files=ml.inventory(directory,library,root/'download',legacy)
     if kind=='Uncensored':
-        for parent in (library/kind,legacy):
-            if (parent/vision_name).is_file():
-                return verify(parent/vision_name,vision_hash)
-    candidates=([path.parent/projector] if path else [])+[library/kind/projector,cache/projector,library/projector]
-    if directory.is_dir():
-        candidates.extend(sorted(directory.rglob(projector)))
-    for p in dict.fromkeys(candidates):
-        if p.is_file() and p.stat().st_size==sources[kind][-1]['size']:
-            try:
-                return verify(p,variants[kind][-1])
-            except ValueError:
-                print('Ignoring mismatched projector:',p)
-    return fetch(sources[kind][-1])
+        converted=ml.locate(files,dict(url=vision_name,size=902822048,sha=vision_hash))
+        if converted:return converted
+    item=sources[kind][-1]
+    return ml.locate(files,item) or fetch(item)
 
 def prepare(kind,path,directory):
     name,source_size,source_hash,size,digest,projector,phash=variants[kind]
@@ -116,41 +106,46 @@ def prepare(kind,path,directory):
         model=verify(path,digest)
     elif path:
         verify(path,source_hash)
-        cached=legacy/name
-        if not target.exists() and cached.is_file():
-            model=verify(cached,digest)
-        else:
-            model=materialize(target,size,digest,kind,path)
+        model=materialize(target,size,digest,kind,path)
     else:
         import multilingual
         items=sources[kind][:-1]+sources['Fix']
         needed=source_size+size+2500000000
         paths=[]
+        available=ml.inventory(directory,library,root/'download',legacy)
         for item in items:
-            filename=item['url'].rsplit('/',1)[1]
-            p=cache/filename
-            matches=[p,library/filename]
-            if directory.is_dir():
-                matches.extend(directory.rglob(filename))
-            local=next((x for x in matches if x.is_file() and x.stat().st_size==item['size']),None)
+            p=cache/item['url'].rsplit('/',1)[1]
+            local=ml.locate(available,item)
             paths.append(local)
             if not local:
                 partial=p.with_suffix('.gguf.part')
                 needed+=max(0,item['size']-(partial.stat().st_size if partial.exists() else 0))
         if shutil.disk_usage(library).free<needed:
             raise OSError(f'Allow {needed/1e9:.1f} GB free for {kind} including temporary files')
-        files=[verify(p,item['sha']) if p else fetch(item) for p,item in zip(paths,items)]
+        files=[]
+        downloaded=[]
+        for existing,item in zip(paths,items):
+            if existing:
+                files.append(existing)
+                continue
+            target_input=cache/item['url'].rsplit('/',1)[1]
+            fresh=not target_input.exists()
+            source=fetch(item)
+            files.append(source)
+            if fresh and source==target_input:
+                downloaded.append((source,ml.fingerprint(source.stat())))
         with tempfile.TemporaryDirectory(dir=library) as work:
             fixed=Path(work)/name
             multilingual.build(kind,files[:-1],files[-1],fixed)
             verify(fixed,source_hash)
             model=materialize(target,size,digest,kind,fixed)
+        # Only discard inputs downloaded by this preparation after the output passed SHA-256.
+        for source,stamp in downloaded:
+            if source.is_file() and not source.is_symlink() and source.resolve().is_relative_to(library.resolve()) and ml.fingerprint(source.stat())==stamp:
+                source.unlink()
     vision=find_vision(kind,path,directory)
     if kind=='Uncensored' and vision.name!=vision_name:
         vision=materialize(folder/vision_name,902822048,vision_hash,'Vision',vision)
-    draft_file=companion(path.parent if path else model.parent,draft)
-    draft_path=verify(draft_file,draft_hash) if draft_file.is_file() else fetch(
-        dict(url=draft_url,size=240356608,sha=draft_hash))
+    item=dict(url=draft_url,size=240356608,sha=draft_hash)
+    draft_path=ml.locate(ml.inventory(directory,library,root/'download',legacy),item) or fetch(item)
     return model,draft_path,vision
-
-

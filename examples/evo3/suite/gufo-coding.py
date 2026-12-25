@@ -5,7 +5,6 @@ from contextlib import suppress
 
 root = Path(__file__).resolve().parent
 gui = root/'gui'
-x2 = Path(os.environ['LOCALAPPDATA'])/'Gufo-EVO-X2'
 os.environ['OPENCODE_CONFIG_DIR']=str(root/'opencode')
 sys.path.insert(0,str(root))
 import hybrid
@@ -122,6 +121,7 @@ def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None):
         doc=presets.load_document(settings_file)
         for entry in doc['presets']:
             v=presets.resolved_settings(doc,entry['id'])
+            if not Path(v['model']).is_file():continue
             rows[v['served_model_name']]=(v['context'],v['max_tokens'],hybrid.accepts_images(v))
     rows[name]=(ctx,out,rows[name][2] if name in rows else vision)
     for name,(ctx,out,vision) in rows.items():
@@ -170,19 +170,15 @@ def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None):
     finally:
         if temp.exists(): temp.unlink()
 def select_head(path,mode):
-    # The API model name stays stable across mode changes.
+    # Converted Q8 output weights work with or without speculative decoding.
     p=Path(path)
-    atomic='Qwen4-35B-A3B-Uncensored-Multilingual-Fix-AD-Q6_K.gguf'
-    if p.name==atomic:
-        original=x2/'models/Qwen4-35B-A3B-Uncensored-Multilingual-Fix-GGUF'/atomic
-        converted=x2/'download'/atomic
-        if p in (original,converted) or (original.exists() and p.exists() and original.samefile(p)):
-            return converted if mode=='dflash2' else original
-    stem='Qwen4-35B-A3B-Multilingual-Fix-Q6_K'
-    if p.parent!=x2/'download' or p.name not in (stem+'.gguf',stem+'-Standard.gguf'):
-        return p
-    suffix='' if mode=='dflash2' else '-Standard'
-    return p.with_name(stem+suffix+'.gguf')
+    if mode!='dflash2' and p.name==local_models.ATOMIC+'.gguf':
+        import model_library as ml
+        import prepare_models as pm
+        name,size,digest,*_=pm.variants['Uncensored']
+        plain=ml.locate(ml.inventory(),dict(url=name,size=size,sha=digest))
+        if plain:return plain
+    return p
 
 class Managed(server.ProcessManager):
     def start(self,command,port,model_name,host='127.0.0.1'):

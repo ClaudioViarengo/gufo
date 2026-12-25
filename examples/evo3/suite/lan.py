@@ -327,6 +327,10 @@ def configure_server():
     if not host:
         if PAIR.exists() and input('Disable existing LAN pairing? [y/N] ').strip().lower() in ('y','s'):
             PAIR.unlink()
+        if not PAIR.exists():
+            print('Local only. No Gufo-pair.json created. Close Gufo and run Server.cmd to enable pairing.')
+        else:
+            print('Pairing unchanged:', PAIR)
         return
     pair(host)
     print('Transfer privately to your client:', PAIR)

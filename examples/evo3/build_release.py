@@ -3,7 +3,7 @@ import argparse,hashlib,json,sys,os,re,shutil,zipfile,subprocess
 from pathlib import Path
 from install import RUNTIME,sha
 ROOT=Path(__file__).resolve().parent
-VERSION='3.0.0-rc.2'
+VERSION='3.0.0-rc.4'
 BASE='Gufo-Suite-'+VERSION
 def write(p,t):
     p.parent.mkdir(parents=True,exist_ok=True)
@@ -64,12 +64,7 @@ def app_files(x,bin_dir,b,tools,out):
         if f.name not in ('mode.txt','model.txt','tbrill-model.txt'):copy(f,out/'turbo'/f.name)
     bank(b,out/'Banco')
     for f in ['Convert-Qwen.ps1','QwenConverter.cs','huggingface.json','multilingual.py']:copy(tools/f,out/f)
-    prep=(tools/'prepare_models.py').read_text('utf-8-sig').split('def save(')[0]
-    prep=prep.replace('import launcher as app',"sys.path.insert(0,str(root/'search-packages'))")
-    prep=prep.replace("        sys.path.insert(0,str(root/'model-tools-evo2.2'))\n",'')
-    prep=one(prep,'    save(kind,model,draft_path,vision)','    return model,draft_path,vision')
-    write(out/'prepare_models.py',prep)
-    for name in ('select_model.py','catalog.json','Models.cmd'):copy(ROOT/name,out/name)
+    tree(ROOT/'suite',out,('cache','rollback','reports','models','download','opencode','runtime','embeddinggemma-2'))
     known={}
     for name,src in (('gufo-x3-search','opencode-plugin'),('gufo-focused-read','focused-read')):
         files=[x/src/'index.ts',*list((x/'rollback').glob('*/'+src+'/index.ts'))]

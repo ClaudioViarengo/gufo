@@ -15,6 +15,7 @@ specs=json.loads((root/'vision-projectors.json').read_bytes())
 assert set(specs)=={lm.INKLING,lm.TBRILL,lm.TURBO,lm.STANDARD,lm.ATOMIC}
 with tempfile.TemporaryDirectory() as tmp:
     folder=Path(tmp)
+    links.ml.ROOT=folder
     path=folder/'mmproj-BF16.gguf'
     bad=folder/'other'/path.name
     bad.parent.mkdir()

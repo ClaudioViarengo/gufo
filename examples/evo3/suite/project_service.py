@@ -43,7 +43,7 @@ def engine_benchmark():
 
 def x2_busy():
     # 8080 can be the user's regular Gufo chat. Never unload or restart it.
-    if not listening(8080):return False
+    if not (h.X2/'client-api.key').is_file() or not listening(8080):return False
     conn=http.client.HTTPConnection('127.0.0.1',8090,timeout=.45)
     try:
         key=(h.X2/'client-api.key').read_text('ascii').strip()

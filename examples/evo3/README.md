@@ -1,18 +1,26 @@
 # Gufo Suite EVO-X3 Hybrid
 
-**3.0.0-rc.3 · Windows x64 · Server and OpenCode Client**
+**3.0.0-rc.4 · Windows x64 · Server and OpenCode Client**
 
 Run local language models on a Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) PC and work from a second Windows PC running OpenCode Desktop v2. The server handles generation, image input for compatible models and EmbeddingGemma 2 on the NPU. The client watches authorized project folders, keeps the SQLite FTS5 / FAISS index locally and searches it using the server’s embeddings.
 
-[Full installer](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.3/Gufo-Suite-3.0.0-rc.3-Windows-x64.zip) · [Client only](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.3/Gufo-Suite-3.0.0-rc.3-Client-x64.zip) · [Release and checksums](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.3)
+[Full installer](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.4/Gufo-Suite-3.0.0-rc.4-Windows-x64.zip) · [Client only](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.4/Gufo-Suite-3.0.0-rc.4-Client-x64.zip) · [Release and checksums](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.4)
 
 ## Installazione su due PC
 
-1. **Server** — installa i driver AMD per GPU e NPU. Estrai lo ZIP completo in una cartella breve, chiudi Gufo e avvia Install.cmd. Scegli 1, indica il modello da scaricare oppure 0 per rilevare i modelli locali. Inserisci l’IPv4 privato del server. Lascia vuoto per il solo uso locale.
+1. **Server** — installa i driver AMD per GPU e NPU. Estrai lo ZIP completo in una cartella breve, chiudi Gufo e avvia Install.cmd. Scegli 1, indica il modello da usare oppure 0 per rilevare i modelli locali. Inserisci l’IPv4 privato del server. Lascia vuoto per il solo uso locale.
 2. **Rete privata** — inserisci l’IPv4 del client per creare una regola firewall Windows limitata al secondo PC e alla porta TCP 18443. Richiede conferma UAC. Se preferisci gestire la regola manualmente premi Invio. Non inoltrare la porta sul router. Avvia Gufo e attendi che modello e ricerca NPU siano disponibili.
 3. **Abbinamento** — trasferisci in modo riservato solo il file %LOCALAPPDATA%\Gufo Suite\Gufo-pair.json al client. Contiene una credenziale privata e il certificato pubblico del server. Mantieni lan.key sul server. Elimina le copie di trasferimento dopo la configurazione.
 4. **Client** — chiudi OpenCode Desktop v2. Estrai lo ZIP Client e avvia Install.cmd, oppure scegli 2 nello ZIP completo. Indica il percorso di Gufo-pair.json, poi una cartella di progetto per riga. Premi Invio per terminare. Riapri OpenCode, seleziona il provider Gufo EVO-X3 Hybrid e il modello. Il client non richiede GPU AMD, pesi locali o SSH.
 5. **Verifica** — apri esattamente una delle cartelle autorizzate e chiedi a OpenCode di cercare una funzione con gufo_search_project. La prima scansione può richiedere tempo. Per aggiungere progetti o aggiornare i modelli chiudi OpenCode e avvia %LOCALAPPDATA%\Gufo Client\Client.cmd. Con CLEAR azzeri la lista dei progetti autorizzati.
+
+### Dove trovo Gufo-pair.json?
+
+Con il solo uso locale il file non viene creato. Chiudi il launcher con **Exit**, esegui `%LOCALAPPDATA%\Gufo Suite\Server.cmd` e inserisci l’IPv4 privato del server. Per la regola firewall indica l’IPv4 del secondo PC. Riavvia Gufo e trasferisci in modo riservato il solo `Gufo-pair.json` dalla cartella di installazione. Un nuovo abbinamento invalida la credenziale precedente. La dashboard LAN è separata.
+
+### Modelli già presenti in LM Studio
+
+La RC4 usa i percorsi originali dei file compatibili. Controlla prima `%USERPROFILE%\.lmstudio\models`. Per una libreria personalizzata imposta `GUFO_LM_MODELS` sul percorso della cartella prima di avviare installer e launcher. Il primo controllo SHA-256 può richiedere diversi minuti. Con **0** rilevi i modelli già pronti. Seleziona un modello per preparare eventuali conversioni e scaricare i soli componenti mancanti. Eliminare o spostare un file in LM Studio può renderlo indisponibile in Gufo. Dopo uno spostamento aggiorna il percorso e ripeti la scansione.
 
 ## Setup and operation
 
@@ -38,9 +46,13 @@ This is an unsigned release candidate. Verify the archive with PowerShell Get-Fi
 | 6 | Qwen3 Coder 42B Total Recall Q5_K_S | recall | 29.2 GB | Text | — |
 | 7 | Inkling 2 Mini Q8_0 | inkling | 28.8 GB | Text + image | DFlash2 |
 
-¹ Decimal GB for model assets only, including the matching projector and draft where applicable. **Allow 175 GB free for Standard or Uncensored**. Both rebuild the Multilingual Fix variant locally from pinned inputs and an adapter. Source files are retained. TBrill requires both shards. Weights are downloaded separately and remain subject to each publisher’s terms.
+¹ Maximum download in decimal GB for a fresh library, including the matching projector and draft where applicable. **Allow 175 GB free for Standard or Uncensored**. Both can reuse a verified Multilingual Fix source for conversion. Otherwise the installer builds it from pinned inputs and an adapter. Newly downloaded base weights and adapter files used only to build the conversion are discarded after verification. Existing local inputs are preserved. TBrill requires both shards. Weights are downloaded separately and remain subject to each publisher’s terms.
 
-The launcher searches its own model folders, compatible legacy libraries and LM Studio. Five profiles default to **Prefill + Vision** when the matching projector passes verification. The final image projection can run on the NPU. Deckard has no verified projector in this catalog. Total Recall is text only. Reload the model after changing NPU settings.
+RC4 reads verified GGUF files directly from LM Studio before looking in Gufo’s library. The default is `%USERPROFILE%\.lmstudio\models`. Set `GUFO_LM_MODELS` in your user environment for a custom location. Reuse creates no hard links or duplicate weights. Models, drafts and projectors are validated individually. File identity, size and timestamps are cached after SHA-256 verification. Keep both TBrill shards together. Incomplete external pairs require repair in their original folder. Changes to the LM Studio library can affect Gufo until the next scan.
+
+Standard uses one converted model with or without DFlash2. Uncensored can use the original LM Studio head when DFlash2 is off. Gufo retains compatible conversions, required drafts and the converted Vision projector where needed. Choose a model to prepare missing components. Skip performs a local scan only. Search assets are handled separately.
+
+Five profiles default to **Prefill + Vision** when the matching projector passes verification. The final image projection can run on the NPU. Deckard has no verified projector in this catalog. Total Recall is text only. Reload the model after changing NPU settings.
 
 
 ## Search assets and maintenance

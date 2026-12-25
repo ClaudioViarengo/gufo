@@ -140,7 +140,7 @@ def run():
     elif not args.model:
         subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'lan.py','server'],cwd=root,check=True)
     shortcut(root,client)
-    if not client and choice!='skip':
+    if not client:
         try:
             subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'select_model.py','--model',choice],cwd=root,check=True)
         except subprocess.CalledProcessError:

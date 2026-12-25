@@ -6,7 +6,7 @@ import shutil
 import zipfile
 from build_release import ROOT, sha, package, scan, tree, copy, write
 
-VERSION = '3.0.0-rc.3'
+VERSION = '3.0.0-rc.4'
 BASE = 'Gufo-Suite-' + VERSION
 RC2 = '53fcdd2ba5a804c072cc5a666425c94501293a3b2ba64c27049837dbe12ef475'
 WHEELS = {
@@ -19,7 +19,7 @@ WHEELS = {
 def stage(bundle):
     for name in ('README.md','Install.cmd','install.py'):
         copy(ROOT/name,bundle/name)
-    tree(ROOT/'suite',bundle/'app')
+    tree(ROOT/'suite',bundle/'app',('cache','rollback','reports','download','opencode','runtime','embeddinggemma-2'))
     files = {f.relative_to(bundle).as_posix():sha(f) for f in sorted(bundle.rglob('*'))
              if f.is_file() and f != bundle/'payload.json'}
     write(bundle/'payload.json',json.dumps(files,sort_keys=True,indent=2))
@@ -49,7 +49,7 @@ def release(args):
     source=build/(BASE+'-Source')
     engine=ROOT.parents[1] if ROOT.parent.name=='examples' else ROOT.parent/'engine'
     tree(engine,source,('build','evo3'))
-    tree(ROOT,source/'examples/evo3')
+    tree(ROOT,source/'examples/evo3',('cache',))
     sums=[]
     for folder in (client,full,source):
         scan(folder)

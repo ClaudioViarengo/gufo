@@ -118,7 +118,10 @@ def idle_lm_studio():
     except (OSError,ValueError,subprocess.TimeoutExpired):return False
 
 def guard(benchmark=False,own=None,chat=None):
-    ports=[8080,1234,18185,18080,18186]
+    # Retired X2 used 8080. Generic HTTP previews there do not use GPU memory.
+    # The process check below still catches Gufo and llama-server on any port.
+    ports=[1234,18185,18080,18186]
+    if (X2/'client-api.key').is_file():ports.append(8080)
     if chat:ports.remove(18080)
     if benchmark:ports.append(18090)
     used=[str(p) for p in ports if occupied(p) and not (p==1234 and idle_lm_studio())]
