@@ -148,6 +148,7 @@ def run():
         if not reuse:
             subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'lan.py','client',pairing],cwd=root,check=True)
         else:
+            subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'lan.py','plugins'],cwd=root,check=True)
             result=subprocess.run([root/PY/'python.exe','-B','-X','utf8',root/'context_sync.py'],cwd=root)
             if result.returncode:
                 print('Keeping current limits. Gufo Client will retry every 60 seconds.')

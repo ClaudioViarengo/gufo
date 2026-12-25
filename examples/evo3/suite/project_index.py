@@ -31,6 +31,13 @@ def eligible(name,directory=False):
             not any(x.startswith('.') or x.lower() in IGNORE or ':' in x for x in p.parts)
             and (directory or (p.suffix.lower() in EXT and not SKIP.search(p.name))))
 
+# Only configured by the remote client, never by the local server.
+client_roots=()
+
+def scope_root(root):
+    return next((base for base in client_roots if root.is_relative_to(base)),root)
+
+
 class Files:
     def __init__(self,root):
         self.root=root
@@ -40,9 +47,10 @@ class Files:
         name=p.relative_to(self.root).as_posix()
         if not eligible(name,directory):return False
         # Apply local gitignore rules in order, never following a linked parent.
-        folder=self.root
+        folder=scope_root(self.root)
+        if folder!=self.root and not eligible(p.relative_to(folder).as_posix(),directory):return False
         include=True
-        for part in p.relative_to(self.root).parts:
+        for part in p.relative_to(folder).parts:
             if folder not in self.rules:
                 f=folder/'.gitignore'
                 rule=None

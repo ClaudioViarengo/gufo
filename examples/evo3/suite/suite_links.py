@@ -13,7 +13,7 @@ DESKTOP=Path(os.environ['LOCALAPPDATA'])/'Programs/ai.opencode.desktop/opencode-
 X2=Path(os.environ['LOCALAPPDATA'])/'Gufo-EVO-X2'
 PROJECTS=HOME/'Documents/OpenCode'
 BANK=ROOT/'Banco'/'Studio'
-BUNDLE_VERSION='3.0.0-rc.6'
+BUNDLE_VERSION='3.0.0-rc.7'
 
 def bank_file():
     if PORTABLE:return BANK/'studio.py'

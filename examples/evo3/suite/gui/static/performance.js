@@ -132,6 +132,12 @@ export function createPerformance({state,values,apply,hybrid,setView}){
    if(visible && index===3){
      const idx=info.index,totals=idx.search_stats||{},stats=idx.retrieval||{};
      const date=(at,short=false)=>new Date(at*1000).toLocaleTimeString(locale(),{hour12:false,hour:"2-digit",minute:"2-digit",...(!short?{second:"2-digit"}:{})});
+     const remote=idx.remote||{},c=remote.counts||{};
+     const labels={tool:"Model tool",guard:"Required check",prefetch:"Automatic",legacy:"Unclassified",index:"Indexing"};
+     const searches=(c.tool||0)+(c.guard||0)+(c.prefetch||0)+(c.legacy||0);
+     facts(el("remote-counts"),[["Remote searches",fmt(searches)],["Model tool",fmt(c.tool||0)],["Required check",fmt(c.guard||0)],["Automatic",fmt(c.prefetch||0)]]);
+     facts(el("remote-detail"),[["Indexing",fmt(c.index||0)],["Unclassified",fmt(c.legacy||0)],["Failed calls",fmt(c.error||0)]]);
+     table("remote-table",["Time","Client IP","Trigger","Inputs","Duration","Status"],(remote.recent||[]).map(r=>[date(r.at),r.client,t(labels[r.kind]),fmt(r.inputs),fmt(r.ms," ms"),r.ok?"OK":t("Failed")]));
      const count=totals.npu||0;
      put("since",stats.started?t("Since {time}",{time:date(stats.started)}):"");
      facts(el("search-metrics"),[["NPU searches",fmt(count)],["Median NPU latency",fmt(stats.median_ms," ms")],["NPU latency · p95",count>=20?fmt(stats.p95_ms," ms"):"—"],["With results",fmt(stats.result_pct,"%")]]);
@@ -194,7 +200,7 @@ export function createPerformance({state,values,apply,hybrid,setView}){
    if(!data)return;
    const a=document.createElement("a"),{errors,...safe}=data;
    const {error,...summary}=safe.job;safe.job=summary;
-   const {search_stats,retrieval}=hybrid().index;safe.search={counts:search_stats,...retrieval};
+   const {search_stats,retrieval,remote}=hybrid().index;safe.search={counts:search_stats,...retrieval,remote};
    a.href=URL.createObjectURL(new Blob([JSON.stringify(safe,null,2)],{type:"application/json"}));
    a.download="gufo-performance.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
  };

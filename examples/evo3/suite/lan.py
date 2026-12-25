@@ -105,6 +105,7 @@ class RemoteEncoder:
     def __init__(self, remote):
         self.remote = remote
         self.ready = threading.Event()
+        self.trigger = threading.local()
 
     def running(self):
         return self.ready.is_set()
@@ -117,7 +118,8 @@ class RemoteEncoder:
         self.ready.set()
 
     def embed(self, texts, timeout=180):
-        data = self.remote.request(EMBED, dict(input=texts, revision=semantic.REVISION), timeout)
+        kind = getattr(self.trigger, 'kind', 'index')
+        data = self.remote.request(EMBED, dict(input=texts, revision=semantic.REVISION, trigger=kind), timeout)
         vectors = data['vectors']
         if (data.get('revision') != semantic.REVISION or len(vectors) != len(texts)
                 or any(len(v) != semantic.DIM or not all(math.isfinite(x) for x in v)
@@ -127,8 +129,36 @@ class RemoteEncoder:
 
 
 class ClientIndex(ps.Service):
+    lookup_wait = 12
+    io_wait = 4
+
     def allowed(self, root):
-        return super().allowed(root) and str(root).casefold() in self.manager.roots
+        if not super().allowed(root):return False
+        try:
+            if root.resolve()!=root:return False
+            if any(root.is_relative_to(Path(p).resolve()) for p in self.prefs.get('disabled',[])):return False
+            for base in self.manager.roots:
+                if root.is_relative_to(base) and base.is_dir() and base.resolve()==base:
+                    if root==base:return True
+                    return ps.catalog.Files(base).accepted(root,True)
+        except (ValueError,OSError,RuntimeError):
+            return False
+        return False
+
+    def lease(self,data):
+        if isinstance(data,dict) and data.get('action')=='open':
+            root,_=ps.config(data.get('root'),allow_missing=True)
+            if not self.allowed(root):return dict(enabled=False,prefetch=False)
+        return super().lease(data)
+
+    def lookup(self,data):
+        automatic=data.get('prefetch') is True
+        trigger=self.encoder.trigger
+        trigger.kind='prefetch' if automatic else ('guard' if data.get('guard') is True else 'tool')
+        try:
+            return self.retrieve(data['query'],data['root'],data['lease'],automatic=automatic)
+        finally:
+            del trigger.kind
 
     def busy(self, foreground=False):
         return ''
@@ -235,16 +265,24 @@ class Handler(BaseHTTPRequestHandler):
             if local_search:
                 if self.path == PROJECT:
                     return self.reply(200, s.index.lease(data))
-                return self.reply(200, s.index.retrieve(data['query'], data['root'], data['lease'],
-                                                        automatic=data.get('prefetch') is True))
+                return self.reply(200, s.index.lookup(data))
             texts = data['input']
             if (data['revision'] != semantic.REVISION or not isinstance(texts, list)
                     or not 1 <= len(texts) <= 4 or any(not isinstance(t, str) or not 0 < len(t) <= 32768 for t in texts)):
                 raise ValueError()
-            with s.index.io:
-                s.index.remote_until = time.monotonic() + 180
-                s.index.encoder.ensure(s.index.manager, lambda: None)
-                vectors = s.index.encoder.embed(texts)
+            query = len(texts)==1 and texts[0].startswith('task: code retrieval | query: ')
+            kind = data.get('trigger','legacy') if query else 'index'
+            if query and kind not in ('tool','guard','prefetch','legacy'):kind='legacy'
+            started = time.monotonic()
+            ok = False
+            try:
+                with s.index.io:
+                    s.index.remote_until = time.monotonic() + 180
+                    s.index.encoder.ensure(s.index.manager, lambda: None)
+                    vectors = s.index.encoder.embed(texts)
+                    ok = True
+            finally:
+                s.index.remote_stats.record(self.client_address[0],kind,len(texts),time.monotonic()-started,ok)
             return self.reply(200, dict(vectors=vectors, revision=semantic.REVISION))
         except (KeyError, TypeError, ValueError):
             if not getattr(self, 'sent', False):
@@ -294,21 +332,30 @@ def sync(app, remote):
     print(f'OpenCode: {len(rows)} models, {sum(m[2] for m in rows.values())} Vision', flush=True)
 
 
+def register_client(app):
+    app.suite_links.migrate_plugins()
+    status = ps.register()
+    print(status)
+    expected=(ROOT/'opencode-plugin/index.ts').read_text('utf8').replace(
+        '"__GUFO_X3_KEY__"',json.dumps(str(ROOT/'search-session.key')))
+    if not ps.PLUGIN.is_file() or expected != ps.PLUGIN.read_text('utf8'):
+        raise RuntimeError('OpenCode plugin conflict. Custom plugins preserved. Check Gufo Client before using remote search.')
+
+
 def client(app, configure=False):
     from types import SimpleNamespace
     data = h.read(CLIENT)
     remote = Remote(data)
     if configure:
-        app.suite_links.migrate_plugins()
         sync(app, remote)
-        status = ps.register()
-        print(status)
-        if not ps.PLUGIN.is_file() or json.dumps(str(ROOT / 'search-session.key')) not in ps.PLUGIN.read_text('utf8'):
-            raise RuntimeError('OpenCode plugin conflict. Back up the existing Gufo plugins and retry with Client.cmd.')
+        register_client(app)
         return
     if ps.listening(18090):
         return
-    manager = SimpleNamespace(roots={str(Path(p)).casefold() for p in data['projects']})
+    register_client(app)
+    roots = tuple(sorted({Path(p) for p in data['projects'] if Path(p).is_absolute()},key=lambda p:len(p.parts)))
+    ps.catalog.client_roots = roots
+    manager = SimpleNamespace(roots=roots)
     index = ClientIndex(manager, encoder=RemoteEncoder(remote))
     web = Network('127.0.0.1', 18090, app.local_key(), remote=remote, index=index)
     import context_sync
@@ -402,9 +449,9 @@ def configure_client(app, filename):
     remote = Remote(data)
     remote.request(PROFILE)
     roots = h.read(CLIENT)['projects'] if CLIENT.exists() and h.read(CLIENT)['cert'] == data['cert'] else []
-    print('NPU indexing sends eligible source excerpts and relative filenames to', remote.host)
+    print('NPU indexing includes approved subfolders. Eligible source excerpts and relative filenames go to', remote.host)
     print('Current projects:', roots)
-    print('Enter a project folder to authorize it. Type CLEAR to remove all. Enter finishes.')
+    print('Authorize a project folder and its subfolders. Type CLEAR to remove all. Enter finishes.')
     while True:
         folder = input('Project > ').strip().strip('"')
         if not folder:
@@ -438,7 +485,9 @@ if __name__ == '__main__':
     if not ps.OPTIONS.exists():
         h.write(ps.OPTIONS, dict(auto=True, prefetch=True, disabled=[], root='', max_files=1500,
                                  max_chunks=5000, top_k=5))
-    if sys.argv[1] == 'server':
+    if sys.argv[1] == 'plugins':
+        register_client(app)
+    elif sys.argv[1] == 'server':
         configure_server()
     else:
         filename = sys.argv[2] if len(sys.argv)>2 else input('Path to Gufo-pair.json (Enter to reuse): ')

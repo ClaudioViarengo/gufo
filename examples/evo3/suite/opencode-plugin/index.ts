@@ -11,7 +11,7 @@ const GUFO=new Set(["gufo-evox2","gufo-evox3"])
 type Match={path:string,line:number,endLine?:number,offset?:number,limit?:number,text:string,definitions?:string}
 type ToolInput={path?:string,filePath?:string,offset?:number,limit?:number,command?:string,code?:string,workdir?:string,cwd?:string,patchText?:string}
 type Scope={
-  canSearch:boolean,model:string,first:boolean,lookup:boolean,focus:string,direct:boolean,hits:Match[],
+  topic:string,canSearch:boolean,model:string,first:boolean,lookup:boolean,focus:string,direct:boolean,hits:Match[],
   known:Set<string>,verify:boolean,pending:string,failed:boolean,restored:boolean,explicit:boolean
 }
 const source=/\.(?:tsx?|jsx?|mjs|cjs|mts|cts|vue|svelte|css|scss|less|html?|pyi?|rs|go|java|cpp|hpp|cc|c|h|cs|php|rb|kt|swift|sql|dart|lua|zig|sh|ps1|r|scala|exs?|toml|graphql|proto|cu|hlsl|wgsl|glsl)$/i
@@ -55,9 +55,10 @@ export default Plugin.define({
     if (!root || !isAbsolute(root)) return
     const lease = randomUUID()
     const keyFile = "__GUFO_X3_KEY__"
+    const client = keyFile.replaceAll("\\","/").toLowerCase().endsWith("/gufo client/search-session.key")
     let disposed = false
     const sessions=new Map<string,Scope>()
-    const fresh=():Scope=>({canSearch:false,model:"",first:true,lookup:false,focus:"",direct:false,hits:[],known:new Set(),verify:false,pending:"",failed:false,restored:false,explicit:false})
+    const fresh=():Scope=>({topic:"",canSearch:false,model:"",first:true,lookup:false,focus:"",direct:false,hits:[],known:new Set(),verify:false,pending:"",failed:false,restored:false,explicit:false})
     function scope(id:string){
       let s=sessions.get(id)
       if(!s){
@@ -162,6 +163,22 @@ export default Plugin.define({
       })
       if (!res.ok) throw new Error("Indice Gufo X3 non disponibile per questo progetto.")
       return await res.json() as { enabled?: boolean, results?: Match[],source?:string,npu?:boolean,faiss?:number,cached?:boolean }
+    }
+    async function remoteCheck(s:Scope, args:ToolInput & {pattern?:string}){
+      if(!registration)await update()
+      if(!registration)throw Error("Gufo Client: authorize this project in Client.cmd and check the connection.")
+      // Internal check for an already authorized workspace. Never forward shell or execute bodies.
+      const key=fileKey(args?.path??args?.filePath)
+      const hint=(args?.pattern??"").match(/[A-Za-z_]\w{2,48}/g)?.slice(0,5).join(" ")
+      const query=limited([key,hint,s.focus,s.topic].filter(Boolean).join(" ")||"project source files and implementation",500)
+      const answer=await send("search",{query,guard:true})
+      if(disposed||!answer.npu||answer.source!=="npu"||!answer.faiss||answer.cached)
+        throw Error("Gufo Client: mandatory NPU search not ready. Check indexing and the paired server.")
+      remember(s,answer.results??[])
+      for(const hit of s.hits)learn(s,hit.path)
+      s.pending=""
+      s.failed=false
+      s.verify=false
     }
     async function update() {
       if (busy || disposed) return
@@ -305,6 +322,9 @@ export default Plugin.define({
       const user=event.messages.findLast(m=>m.role==="user")
       const text=prompts.get(event.sessionID)?.[0]??user?.content?.filter(p=>p.type==="text").map(p=>p.text).join(" ")??""
       if(s.first){
+        // Use short concept words only, never raw shell inputs, tokens or pasted code.
+        if(client)s.topic=(text.match(/\b[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9_]{2,28}\b/g)??[])
+          .filter(v=>!/(secret|password|token|key)/i.test(v)).slice(0,12).join(" ")
         const files=paths(text)
         for(const file of files)learn(s,file)
         s.explicit=files.length>0||(s.known.size>0&&/\b(?:stesso file|quel file|file di prima|same file|that file)\b/i.test(text))
@@ -323,8 +343,19 @@ export default Plugin.define({
     await ctx.tool.hook("execute.before",event=>{
       const s=sessions.get(event.sessionID)
       if(!s?.model)return
-      if(!s.canSearch || !registration)return
       const args=event.input as ToolInput & {pattern?:string}
+      if(client){
+        const tool=event.tool
+        if(tool===TOOL)return
+        const key=fileKey(args?.path??args?.filePath)
+        const read=tool==="read"||tool==="read_file"
+        const scan=listings.has(tool)||shells.has(tool)
+        if(!read&&!scan)return
+        if(read&&key&&s.known.has(key))return
+        if(s.verify&&registration){s.verify=false;return}
+        return remoteCheck(s,args)
+      }
+      if(!s.canSearch || !registration)return
       if(event.tool==="grep" || event.tool==="glob"){
         const path=args?.path??args?.filePath
         const key=fileKey(path)

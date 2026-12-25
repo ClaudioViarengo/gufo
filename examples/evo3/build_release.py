@@ -3,7 +3,7 @@ import argparse,hashlib,json,sys,os,re,shutil,zipfile,subprocess
 from pathlib import Path
 from install import RUNTIME,sha
 ROOT=Path(__file__).resolve().parent
-VERSION='3.0.0-rc.6'
+VERSION='3.0.0-rc.7'
 BASE='Gufo-Suite-'+VERSION
 def write(p,t):
     p.parent.mkdir(parents=True,exist_ok=True)

@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(lan,'ROOT',Path(tmp)), \
     engine=start(ThreadingHTTPServer(('127.0.0.1',0),Upstream))
     encoder=SimpleNamespace(ensure=lambda *args:None,
         embed=lambda texts:[[1.]+[0.]*(lan.semantic.DIM-1) for t in texts])
-    index=SimpleNamespace(manager=None,io=threading.Lock(),encoder=encoder)
+    index=SimpleNamespace(remote_stats=lan.ps.RemoteStats(),manager=None,io=threading.Lock(),encoder=encoder)
     server=lan.serve(index,lambda:dict(models={}), 'server-secret')
     server.gateway=engine.server_port
     lan.PORT=server.server_port
@@ -58,7 +58,15 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(lan,'ROOT',Path(tmp)), \
             try:remote.request(path,{'value':1})
             except RuntimeError as err:assert '404' in str(err)
             else:raise AssertionError(path)
-        assert len(lan.RemoteEncoder(remote).embed(['a','b']))==2
+        encoder_client=lan.RemoteEncoder(remote)
+        assert len(encoder_client.embed(['a','b']))==2
+        for trigger in ('tool','guard','prefetch'):
+            encoder_client.trigger.kind=trigger
+            encoder_client.embed(['task: code retrieval | query: private-text'])
+        remote.request(lan.EMBED,dict(input=['task: code retrieval | query: private-text'],revision=lan.semantic.REVISION))
+        stats=index.remote_stats.snapshot()
+        assert stats['counts']==dict(tool=1,guard=1,prefetch=1,legacy=1,index=1,error=0)
+        assert 'private-text' not in json.dumps(stats)
         conn=http.client.HTTPConnection('127.0.0.1',local.server_port,timeout=10)
         conn.request('POST',lan.CHAT,json.dumps(dict(stream=True,messages=[dict(content='Hello')])),
                      {'Authorization':'Bearer local-secret'})

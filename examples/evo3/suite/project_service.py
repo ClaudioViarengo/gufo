@@ -140,6 +140,24 @@ from math import ceil
 import time as walltime
 from statistics import median
 
+class RemoteStats:
+    """Only accepted HTTPS embedding jobs. No paths, prompts, vectors or tokens."""
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.counts=dict(tool=0,guard=0,prefetch=0,legacy=0,index=0,error=0)
+        self.recent=deque(maxlen=32)
+
+    def record(self,client,kind,inputs,elapsed,success):
+        with self.lock:
+            self.counts[kind if success else "error"]+=1
+            self.recent.appendleft(dict(at=int(walltime.time()),client=client,kind=kind,
+                inputs=inputs,ms=round(elapsed*1000),ok=success))
+
+    def snapshot(self):
+        with self.lock:
+            return dict(counts=self.counts.copy(),recent=list(self.recent))
+
+
 class RetrievalStats:
     """Aggregate only counters, durations and minute buckets. No query or result text."""
     def __init__(self):
@@ -185,6 +203,7 @@ class Service:
         self.token=secrets.token_urlsafe(40)
         self.encoder=encoder or Encoder()
         self.remote_until=0
+        self.remote_stats=RemoteStats()
         self.io=threading.Lock()
         self.hot=catalog.Vectors()
         self.lock=threading.RLock()
@@ -309,7 +328,7 @@ class Service:
             leased=[root for root,expiry in self.sessions.values() if expiry>current]
             roots=list(dict.fromkeys(list(reversed(leased))+list(self.projects)))
             return dict(current=str(leased[-1]) if leased else None,auto=self.prefs.get('auto',True),disabled=self.prefs.get('disabled',[]),
-                prefetch=self.prefs.get('prefetch',True),last_search=self.last_search,queries=self.queries,search_stats=self.retrieval.totals.copy(),retrieval=self.retrieval.snapshot(),
+                prefetch=self.prefs.get('prefetch',True),last_search=self.last_search,queries=self.queries,remote=self.remote_stats.snapshot(),search_stats=self.retrieval.totals.copy(),retrieval=self.retrieval.snapshot(),
                 paused=self.paused,bridge=self.bridge,blocked=self.blocked,bank=self.bank,
                 projects=[dict(root=str(root),active=self.active(root),
                     pending=bool(root in self.projects and (self.projects[root].dirty or self.projects[root].full)),
@@ -370,7 +389,7 @@ class Service:
         if self.measuring():return empty
         # A first explicit lookup can arrive just before the initial scan.
         if not automatic:
-            deadline=now()+2
+            deadline=now()+getattr(self,"lookup_wait",2)
             while now()<deadline:
                 with self.lock:
                     if not permitted():return empty
@@ -438,7 +457,7 @@ class Service:
         metrics=trace if trace is not None else {'faiss':0,'npu':False}
         if trace is None:metrics['manual']=True
         vector=None
-        if self.encoder.running() and self.encoder.ready.is_set() and not self.busy(foreground=True) and self.io.acquire(timeout=.45 if interactive else 0):
+        if self.encoder.running() and self.encoder.ready.is_set() and not self.busy(foreground=True) and self.io.acquire(timeout=getattr(self,"io_wait",.45) if interactive else 0):
             try:
                 vector=self.encoder.embed(['task: code retrieval | query: '+query.strip()],timeout=.8 if trace is not None and not interactive else 8)[0]
                 metrics['npu']=True
