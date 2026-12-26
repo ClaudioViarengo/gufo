@@ -26,12 +26,20 @@ def exercise(remote,folder):
     h.write(folder/'progetto.json',dict(auto=True,prefetch=True,disabled=[str(disabled)],
             root='',max_files=1500,max_chunks=5000,top_k=5))
     with patch.object(h,'ROOT',folder),patch.object(ps,'OPTIONS',folder/'progetto.json'),patch.object(ps.catalog,'client_roots',(base,)):
-        service=lan.ClientIndex(SimpleNamespace(roots=(base,)),encoder=lan.RemoteEncoder(remote))
+        service=lan.ClientIndex(SimpleNamespace(roots=(base,),automatic=True,automatic_roots=set()),encoder=lan.RemoteEncoder(remote))
         try:
             assert service.allowed(base) and service.allowed(child)
             for path in (other,project,disabled/'child',base/'node_modules',base/'ignored'/'test'):
                 assert not service.lease(dict(root=str(path),lease=uuid.uuid4().hex,action='open'))['enabled'],path
             assert not (base/'ignored').exists()
+            auto=dict(root=str(other),lease=uuid.uuid4().hex)
+            assert not service.lease(dict(auto,action='open'))['enabled']
+            assert service.lease(dict(auto,action='open',gufo=True))['enabled']
+            assert service.allowed(other) and not service.allowed(project)
+            assert not service.lease(dict(root=str(disabled/'child'),lease=uuid.uuid4().hex,action='open',gufo=True))['enabled']
+            service.lease(dict(auto,action='close'))
+            service.reconcile()
+            assert not service.allowed(other)
             lease=dict(root=str(child),lease=uuid.uuid4().hex)
             assert service.lease(dict(lease,action='open'))['enabled']
             for flags in ({'guard':True},{},{'prefetch':True}):

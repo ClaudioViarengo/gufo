@@ -141,6 +141,7 @@ class ClientIndex(ps.Service):
         try:
             if root.resolve()!=root:return False
             if any(root.is_relative_to(Path(p).resolve()) for p in self.prefs.get('disabled',[])):return False
+            if root in getattr(self.manager,'automatic_roots',set()):return True
             for base in self.manager.roots:
                 if root.is_relative_to(base) and base.is_dir() and base.resolve()==base:
                     if root==base:return True
@@ -149,11 +150,44 @@ class ClientIndex(ps.Service):
             return False
         return False
 
+    def automatic_root(self,root):
+        # Grant only the exact workspace supplied by the local authenticated plugin.
+        if not root.is_dir() or root in (Path.home().parent,Path(os.environ['USERPROFILE'])/'AppData'):
+            return False
+        for var in ('SystemRoot','ProgramFiles','ProgramFiles(x86)','ProgramData','APPDATA','TEMP'):
+            if os.environ.get(var) and root.is_relative_to(Path(os.environ[var]).resolve()):return False
+        home=Path.home().resolve()
+        if root in home.parents or root.is_relative_to(home/'AppData'):return False
+        if any(p.is_symlink() or p.is_junction() for p in (root,*root.parents)):return False
+        if not ps.catalog.eligible(root.name,True):return False
+        for parent in root.parents:
+            if parent==home or parent==Path(parent.anchor):break
+            if (parent/'.gitignore').exists() or (parent/'.git').exists():
+                if not ps.catalog.Files(parent).accepted(root,True):return False
+        return True
+
     def lease(self,data):
         if isinstance(data,dict) and data.get('action')=='open':
             root,_=ps.config(data.get('root'),allow_missing=True)
+            if (data.get('gufo') is True and getattr(self.manager,'automatic',False)
+                    and isinstance(data.get('lease'),str) and re.fullmatch('[a-zA-Z0-9-]{16,64}',data['lease'])
+                    and Path(data['root'])==root and self.automatic_root(root)):
+                with self.lock:
+                    old=self.sessions.get(data['lease'])
+                    if old and old[0]!=root:raise ValueError('Workspace changed')
+                    self.manager.automatic_roots.add(root)
+                    inherited=[p for p in root.parents if (p/'.gitignore').is_file() and p!=Path.home() and p!=Path(p.anchor)]
+                    for base in inherited:
+                        if base not in ps.catalog.client_roots:
+                            ps.catalog.client_roots=tuple(sorted((*ps.catalog.client_roots,base),key=lambda p:len(p.parts)))
             if not self.allowed(root):return dict(enabled=False,prefetch=False)
         return super().lease(data)
+
+    def reconcile(self):
+        super().reconcile()
+        if getattr(self.manager,'automatic',False):
+            with self.lock:
+                self.manager.automatic_roots.intersection_update(p for p,_ in self.sessions.values())
 
     def project_key(self,root):
         ids=getattr(self.manager,'ids',None)
@@ -394,7 +428,7 @@ def client(app, configure=False):
     roots = tuple(sorted({Path(p) for p in data['projects'] if Path(p).is_absolute()},key=lambda p:len(p.parts)))
     ps.catalog.client_roots = roots
     ids=retention.ClientProjects(ROOT/'client-projects.json',remote)
-    manager = SimpleNamespace(roots=roots,ids=ids)
+    manager = SimpleNamespace(roots=roots,ids=ids,automatic=data.get('auto_projects',True),automatic_roots=set())
     index = ClientIndex(manager, encoder=RemoteEncoder(remote))
     web = Network('127.0.0.1', 18090, app.local_key(), remote=remote, index=index)
     import context_sync
@@ -489,20 +523,9 @@ def configure_client(app, filename):
     remote = Remote(data)
     remote.request(PROFILE)
     roots = h.read(CLIENT)['projects'] if CLIENT.exists() and h.read(CLIENT)['cert'] == data['cert'] else []
-    print('NPU indexing includes approved subfolders. Eligible source excerpts and relative filenames go to', remote.host)
-    print('Current projects:', roots)
-    print('Authorize a project folder and its subfolders. Type CLEAR to remove all. Enter finishes.')
-    while True:
-        folder = input('Project > ').strip().strip('"')
-        if not folder:
-            break
-        if folder == 'CLEAR':
-            roots.clear()
-            continue
-        path, _ = semantic.config(folder)
-        if str(path) not in roots:
-            roots.append(str(path))
-    h.write(CLIENT, dict(host=remote.host, cert=data['cert'], token=remote.token, projects=roots))
+    print('OpenCode: Gufo automatically indexes the active project when you use a Gufo model.')
+    print('Eligible excerpts and relative filenames go to the paired server:',remote.host)
+    h.write(CLIENT,dict(host=remote.host,cert=data['cert'],token=remote.token,projects=roots,auto_projects=True))
     client(app, True)
 
 

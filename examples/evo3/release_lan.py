@@ -6,7 +6,7 @@ import shutil
 import zipfile
 from build_release import ROOT, sha, package, scan, tree, copy, write
 
-VERSION = '3.0.0-rc.10'
+VERSION = '3.0.0-rc.11'
 BASE = 'Gufo-Suite-' + VERSION
 RC2 = '53fcdd2ba5a804c072cc5a666425c94501293a3b2ba64c27049837dbe12ef475'
 WHEELS = {

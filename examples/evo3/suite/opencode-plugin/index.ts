@@ -149,7 +149,7 @@ export default Plugin.define({
       s.pending=target||"*"
       throw Error("Call gufo_search_project first for this unfamiliar code. Then use its paths and ranges for verification.")
     }
-    let busy = false, opened = false
+    let busy = false, opened = false, gufoActive = false
     let registration: { dispose(): Promise<void> } | undefined
 
     async function send(route: "project" | "search", data: Record<string, unknown>, signal?: AbortSignal) {
@@ -161,17 +161,25 @@ export default Plugin.define({
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
         body: JSON.stringify({ ...data, root, lease }),
       })
-      if (!res.ok) throw new Error("Indice Gufo X3 non disponibile per questo progetto.")
+      if (!res.ok)throw Error(res.status===401?"Gufo: invalid local bridge session.":route==="project"?"Gufo: project path unavailable or protected.":"Gufo: search unavailable. Check the index and paired server.")
       return await res.json() as { enabled?: boolean, results?: Match[],source?:string,npu?:boolean,faiss?:number,cached?:boolean }
     }
     async function remoteCheck(s:Scope, args:ToolInput & {pattern?:string}){
-      if(!registration)await update()
-      if(!registration)throw Error("Gufo Client: authorize this project in Client.cmd and check the connection.")
+      if(!registration){
+        if(!await gatewayReady())await startGateway()
+        const state=await send("project",{action:"open",gufo:true,create:false})
+        if(!state.enabled)throw Error("Gufo: project excluded, unavailable or indexing paused.")
+      }
       // Internal check for an already authorized workspace. Never forward shell or execute bodies.
       const key=fileKey(args?.path??args?.filePath)
       const hint=(args?.pattern??"").match(/[A-Za-z_]\w{2,48}/g)?.slice(0,5).join(" ")
       const query=limited([key,hint,s.focus,s.topic].filter(Boolean).join(" ")||"project source files and implementation",500)
-      const answer=await send("search",{query,guard:true})
+      let answer=await send("search",{query,guard:true})
+      if(!answer.npu || !answer.faiss){
+        const leaseState=await send("project",{action:"open",gufo:true,create:false})
+        if(!leaseState.enabled)throw Error("Gufo: project excluded, unavailable or indexing paused.")
+        answer=await send("search",{query,guard:true})
+      }
       if(disposed||!answer.npu||answer.source!=="npu"||!answer.faiss||answer.cached)
         throw Error("Gufo Client: mandatory NPU search not ready. Check indexing and the paired server.")
       remember(s,answer.results??[])
@@ -181,10 +189,10 @@ export default Plugin.define({
       s.verify=false
     }
     async function update() {
-      if (busy || disposed) return
+      if (busy || disposed || (client&&!gufoActive)) return
       busy = true
       try {
-        const { enabled } = await send("project", { action: "open", create:!opened })
+        const { enabled } = await send("project", { action: "open", gufo:client&&gufoActive, create:!client&&!opened })
         if(enabled)opened=true
         if (disposed) return
         if (enabled && !registration) {
@@ -295,7 +303,7 @@ export default Plugin.define({
     // Keep a small, location-scoped buffer in memory only. Do not edit the prompt.
     const prompts = new Map<string,string[]>()
     await ctx.session.hook("prompt", (event) => {
-      if(registration&&!disposed)void send("project",{action:"open",create:false,focus:true}).catch(()=>{})
+      if(registration&&!disposed)void send("project",{action:"open",gufo:client&&gufoActive,create:false,focus:true}).catch(()=>{})
       const priorState=sessions.get(event.sessionID)
       if(priorState){
         const {model,known,restored}=priorState
@@ -314,6 +322,10 @@ export default Plugin.define({
         delete event.tools[TOOL]
         sessions.delete(event.sessionID)
         return
+      }
+      if(client&&event.model.providerID==="gufo-evox3"){
+        gufoActive=true
+        if(!registration)await update()
       }
       const s=scope(event.sessionID)
       if(s.model && s.model!==event.model.id)Object.assign(s,fresh())
@@ -435,6 +447,8 @@ export default Plugin.define({
           await booting
         }
         if(client && url.port==="18090"){
+          gufoActive=true
+          if(!registration)await update()
           const headers=new Headers(req.headers)
           headers.set("X-Gufo-Lease",lease)
           req=new Request(req,{headers})

@@ -40,6 +40,68 @@ $lnk.Description='Gufo EVO-X3 Hybrid'
 $lnk.Save()"""
     if client:code=code.replace('Gufo Suite.lnk','Gufo Client.lnk')
     subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',code],check=True,env=env)
+def listening(port):
+    with closing(socket.socket()) as sock:
+        sock.settimeout(.3)
+        return sock.connect_ex(('127.0.0.1',port))==0
+
+def stop_client(root,port=18090):
+    """Stop only a verified local client after active TLS requests have drained."""
+    if not listening(port):return False
+    import http.client
+    key=root/'client-api.key'
+    if (not (root/'client.json').is_file() or not key.is_file() or key.is_symlink()
+            or (root/'Gufo-pair.json').exists()):
+        raise RuntimeError('Local port already occupied by another application.')
+    env=dict(os.environ,GUFO_DIR=str(root/PY),GUFO_PORT=str(port))
+    script="""
+$ErrorActionPreference='Stop'
+$listener=Get-NetTCPConnection -State Listen -LocalPort ([int]$env:GUFO_PORT) -LocalAddress 127.0.0.1
+if (@($listener).Count -ne 1) {exit 2}
+$proc=Get-Process -Id $listener.OwningProcess
+if ((Split-Path -Parent $proc.Path) -ne $env:GUFO_DIR -or $proc.Name -notin @('python','pythonw')) {exit 3}
+$quiet=0
+while ($quiet -lt 3) {
+ if ($proc.HasExited) {exit 4}
+ $streams=Get-NetTCPConnection -OwningProcess $proc.Id -State Established -ErrorAction SilentlyContinue |
+    Where-Object { $_.RemotePort -eq 18443 -or $_.LocalPort -eq [int]$env:GUFO_PORT }
+ if ($streams) {$quiet=0} else {$quiet++}
+ Start-Sleep -Milliseconds 700
+}
+Write-Output $proc.Id
+"""
+    print('Waiting for Gufo Client to finish its requests...',flush=True)
+    check=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],
+        capture_output=True,text=True,env=env,creationflags=subprocess.CREATE_NO_WINDOW)
+    if check.returncode:
+        if not listening(port):return False
+        raise RuntimeError('Could not verify the local Gufo Client. No process was terminated.')
+    pid=int(check.stdout.strip())
+    conn=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+    try:
+        conn.request('POST','/stop',headers={'Authorization':'Bearer '+key.read_text('ascii').strip()})
+        res=conn.getresponse()
+        if res.status!=200 or json.loads(res.read()).get('stopped') is not True:
+            raise RuntimeError('Gufo Client did not confirm shutdown.')
+    finally:conn.close()
+    subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
+        f'Wait-Process -Id {pid} -Timeout 30 -ErrorAction SilentlyContinue; if(Get-Process -Id {pid} -ErrorAction SilentlyContinue){{exit 1}};exit 0'],
+        creationflags=subprocess.CREATE_NO_WINDOW,check=True)
+    if listening(port):raise RuntimeError('Client port still in use.')
+    print('Gufo Client stopped.',flush=True)
+    return True
+
+def start_client(root,port=18090):
+    proc=subprocess.Popen([root/PY/'pythonw.exe','-B','-X','utf8',root/'gufo-coding.py'],
+                          cwd=root,creationflags=subprocess.CREATE_NO_WINDOW)
+    for _ in range(120):
+        if listening(port):
+            print('Gufo Client is running.',flush=True)
+            return
+        if proc.poll() is not None:break
+        time.sleep(.25)
+    raise RuntimeError('Client startup failed. See gui.log in the installation folder.')
+
 def run():
     ap=argparse.ArgumentParser()
     ap.add_argument('--check',action='store_true')
@@ -66,14 +128,9 @@ def run():
     dest=DEST.with_name('Gufo Client') if client else DEST
     root=(args.staging or dest).resolve()
     if args.staging and (root.exists() or root==DEST.resolve()):raise ValueError('Select a new staging folder')
-    if not args.staging:
-        for port in ((18090,) if client else (18090,18080,18187)):
-            with closing(socket.socket()) as sock:
-                sock.settimeout(.3)
-                if sock.connect_ex(('127.0.0.1',port))==0:
-                    if client:
-                        raise RuntimeError(r'Close OpenCode and run %LOCALAPPDATA%\Gufo Client\Stop-Client.cmd before upgrading.')
-                    raise RuntimeError('Close Gufo before installing. No server was stopped.')
+    if not args.staging and not client:
+        for port in (18090,18080,18187):
+            if listening(port):raise RuntimeError('Close Gufo Server before installing. No server was stopped.')
     if root.is_relative_to(HERE) or HERE.is_relative_to(root):raise ValueError('Extract the package outside the installation first')
     root.parent.mkdir(parents=True,exist_ok=True)
     prior=root/'suite.json'
@@ -103,6 +160,7 @@ def run():
     print('Installing Gufo '+mode,flush=True)
     backup=None
     moved=[]
+    stopped=False
     try:
         for name,digest in manifest.items():
             if not name.startswith('app/'):continue
@@ -115,6 +173,8 @@ def run():
             if sha(dst)!=digest:raise OSError('Copy check failed: '+name)
         if not client:extract(HERE/'runtime.zip',pending/'runtime')
         if not client and not (pending/'runtime/npu/bfpgemm/bfpgemm_dispatch.dll').exists():raise RuntimeError('Incomplete runtime')
+        if client and not args.staging:
+            stopped=stop_client(root)
         if root.exists():
             backup=root.with_name(root.name+'.rollback-'+time.strftime('%Y%m%d-%H%M%S'))
             if backup.exists():raise FileExistsError(backup)
@@ -138,6 +198,7 @@ def run():
         if backup and backup.exists() and not root.exists():
             for name in reversed(moved):(pending/name).rename(backup/name)
             backup.rename(root)
+        if stopped and root.exists():start_client(root)
         if pending.exists() and not moved and pending.parent==root.parent and pending.name.startswith(root.name+'.install-'):
             shutil.rmtree(pending)
         raise
@@ -161,7 +222,13 @@ def run():
         except subprocess.CalledProcessError:
             print('Suite installed. Resume the model download with',root/'Models.cmd',flush=True)
             raise SystemExit(2)
-    if not client:os.environ['GUFO_INSTALL_NPU']='1'
+    if client:
+        start_client(root)
+        subprocess.run([root/PY/'python.exe','-B','-X','utf8','-c',
+            "import sys;sys.path.insert(0,'.');import context_sync;context_sync.opencode(True)"],
+            cwd=root,creationflags=subprocess.CREATE_NO_WINDOW)
+        return
+    os.environ['GUFO_INSTALL_NPU']='1'
     subprocess.Popen([root/PY/'pythonw.exe','-B','-X','utf8',root/'gufo-coding.py'],cwd=root,creationflags=subprocess.CREATE_NO_WINDOW)
 
 if __name__=='__main__':run()

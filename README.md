@@ -1,12 +1,18 @@
 # Gufo Suite EVO-X3 Hybrid
 
-**3.0.0-rc.10 · Windows x64 · Server and OpenCode Client**
+**3.0.0-rc.11 · Windows x64 · Server and OpenCode Client**
 
 Run local language models on a Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) PC and work from a second Windows PC running OpenCode Desktop v2. The server handles generation, image input for compatible models and EmbeddingGemma 2 on the NPU. The client watches authorized project folders, keeps the SQLite FTS5 / FAISS index locally and searches it using the server’s embeddings.
 
-[Server Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.10/Gufo-Suite-3.0.0-rc.10-Windows-x64.zip) · [Client Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.10/Gufo-Suite-3.0.0-rc.10-Client-x64.zip) · [Sorgenti e SHA-256](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.10)
+[Server Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.11/Gufo-Suite-3.0.0-rc.11-Windows-x64.zip) · [Client Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.11/Gufo-Suite-3.0.0-rc.11-Client-x64.zip) · [Sorgenti e SHA-256](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.11)
 
-## RC10 · Launcher e menu Server
+## RC11 · Client automatico
+
+Estrai lo ZIP Client sul secondo PC ed esegui **Install.cmd**. Per un aggiornamento il programma verifica i file prima di fermare il servizio locale, attende che le richieste siano terminate, verifica il processo, usa il comando di arresto autenticato e riavvia Gufo Client. Il server GPU non viene riavviato. L’abbinamento e le impostazioni esistenti vengono conservati.
+
+Usando il provider Gufo in OpenCode, la cartella di lavoro attiva viene riconosciuta automaticamente per la ricerca NPU. Non occorre aggiungerla in Client.cmd. Il client può trasmettere al server abbinato estratti di sorgenti e nomi relativi dei file indicizzabili. Restano valide le esclusioni, le regole .gitignore e i percorsi riservati. Per limitarsi alle sole cartelle preautorizzate, imposta `auto_projects` a `false` in client.json e riavvia il client.
+
+## RC11 · Launcher e menu Server
 
 Il Launcher raccoglie modello, template, System Prompt, accelerazione, generazione, campionamento, memoria e adattatori del template. **Ferma modello** libera il modello e mantiene attivi gateway, dashboard e ricerca.
 
@@ -39,22 +45,22 @@ Aggiorna server e client dopo aver terminato le richieste in corso. La barra fis
 
 Ogni template ha il proprio prompt. Il gateway del server aggiunge il testo alle istruzioni del client per le richieste successive a `/v1/chat/completions` e `/v1/responses`. Il prompt iniziale è vuoto e disattivato. La modifica si effettua sul server locale. Non inserire segreti nei prompt. Il backup esportato localmente contiene anche i prompt.
 
-Nel catalogo `GET /v1/models` ogni template compare con il proprio nome e un `api_id` stabile. I template nuovi si possono richiamare con il nome o l’identificatore. OpenCode usa l’identificatore e visualizza il nome. Aggiorna il client alla RC10 per sincronizzare il catalogo dei template ogni 60 secondi. I prompt non sono inviati nel catalogo.
+Nel catalogo `GET /v1/models` ogni template compare con il proprio nome e un `api_id` stabile. I template nuovi si possono richiamare con il nome o l’identificatore. OpenCode usa l’identificatore e visualizza il nome. Aggiorna il client alla RC11 per sincronizzare il catalogo dei template ogni 60 secondi. I prompt non sono inviati nel catalogo.
 
 **Server → Gestione modelli** consente di rilevare, completare e installare i sette modelli del catalogo. Con un modello caricato puoi consultare l’elenco. Prima di installare occorre scaricarlo dalla memoria.
 
 Questa versione locale non è firmata. Verifica gli ZIP con SHA256SUMS.txt prima di installare.
 
-## Aggiornare il server alla RC10
+## Aggiornare il server alla RC11
 
-1. Attendi la fine delle richieste. Chiudi OpenCode sul client ed esegui `%LOCALAPPDATA%\Gufo Client\Stop-Client.cmd`.
-2. Sul server seleziona **Server → Ferma server**. Estrai lo ZIP Windows, esegui `Install.cmd`, scegli **1** e poi **0** per riutilizzare i modelli già pronti. Se la RC10 è già installata su disco, basta chiudere e riaprire Gufo.
+1. Attendi la fine delle richieste prima di aggiornare il server GPU.
+2. Sul server seleziona **Server → Ferma server**. Estrai lo ZIP Windows, esegui `Install.cmd`, scegli **1** e poi **0** per riutilizzare i modelli già pronti. Se la RC11 è già installata su disco, basta chiudere e riaprire Gufo.
 3. Per mantenere l’abbinamento esistente, usa lo stesso indirizzo IPv4 del server e premi Invio quando viene proposta la rotazione delle credenziali. Il secondo indirizzo è quello del client. Riavvia il launcher se non si apre automaticamente.
 4. Aggiorna il client come indicato sotto. Ricarica la dashboard del server dopo il riavvio.
 
 ## Aggiornare un client già abbinato
 
-1. Sul PC client, termina le richieste, chiudi OpenCode e avvia `%LOCALAPPDATA%\Gufo Client\Stop-Client.cmd`.
+1. Sul PC client estrai il pacchetto aggiornato. Il servizio locale si arresta e riavvia automaticamente.
 2. Estrai lo ZIP **Client-x64** e avvia **Install.cmd**. Anche l’opzione **2** dello ZIP completo installa lo stesso client. L’aggiornamento riutilizza l’abbinamento e l’elenco dei progetti. Per i contatori remoti usa il server RC7.
 3. Riapri OpenCode e avvia `%LOCALAPPDATA%\Gufo Client\Verifica.cmd`. Il rapporto `Verifica-contesto.txt` confronta il valore precedente, il limite sul server, il file aggiornato e il valore del servizio locale OpenCode. Se la CLI non è disponibile, l’ultima colonna indica “non disponibile”. Un progetto può avere impostazioni specifiche.
 
@@ -68,15 +74,15 @@ In **Performance → Ricerca NPU → Chiamate NPU remote** trovi richieste espli
 
 ### Se il contatore resta a zero
 
-Controlla che il progetto sia sotto una cartella autorizzata, che contenga file indicizzabili e che il client abbia terminato la prima scansione. Se vedi solo **Verifica obbligatoria**, il plugin ha fatto il controllo prima di uno strumento. **Strumento del modello** indica una richiesta esplicita. Un risultato dalla cache del client non incrementa questi contatori. Esporta i dati dalla pagina Performance per conservare le misure prima del riavvio.
+Controlla che il progetto contenga file indicizzabili e che il client abbia terminato la prima scansione. Se vedi solo **Verifica obbligatoria**, il plugin ha fatto il controllo prima di uno strumento. **Strumento del modello** indica una richiesta esplicita. Un risultato dalla cache del client non incrementa questi contatori. Esporta i dati dalla pagina Performance per conservare le misure prima del riavvio.
 
 ## Installazione su due PC
 
 1. **Server** — installa i driver AMD per GPU e NPU. Estrai lo ZIP completo in una cartella breve, chiudi Gufo e avvia Install.cmd. Scegli 1, indica il modello da usare oppure 0 per rilevare i modelli locali. Inserisci l’IPv4 privato del server. Lascia vuoto per il solo uso locale.
 2. **Rete privata** — inserisci l’IPv4 del client per creare una regola firewall Windows limitata al secondo PC e alla porta TCP 18443. Richiede conferma UAC. Se preferisci gestire la regola manualmente premi Invio. Non inoltrare la porta sul router. Avvia Gufo e attendi che modello e ricerca NPU siano disponibili.
 3. **Abbinamento** — trasferisci in modo riservato solo il file %LOCALAPPDATA%\Gufo Suite\Gufo-pair.json al client. Contiene una credenziale privata e il certificato pubblico del server. Mantieni lan.key sul server. Elimina le copie di trasferimento dopo la configurazione.
-4. **Client** — chiudi OpenCode Desktop v2. Estrai lo ZIP Client e avvia Install.cmd, oppure scegli 2 nello ZIP completo. Indica il percorso di Gufo-pair.json, poi una cartella di progetto per riga. Premi Invio per terminare. Riapri OpenCode, seleziona il provider Gufo EVO-X3 Hybrid e il modello. Il client non richiede GPU AMD, pesi locali o SSH.
-5. **Verifica** — apri una cartella autorizzata o una sua sottocartella e chiedi a OpenCode di cercare una funzione con gufo_search_project. La prima scansione può richiedere tempo. Per aggiungere progetti o aggiornare i modelli chiudi OpenCode e avvia %LOCALAPPDATA%\Gufo Client\Client.cmd. Con CLEAR azzeri la lista dei progetti autorizzati.
+4. **Client** — chiudi OpenCode Desktop v2. Estrai lo ZIP Client e avvia Install.cmd, oppure scegli 2 nello ZIP completo. Al primo abbinamento indica il percorso di Gufo-pair.json. Riapri OpenCode, seleziona il provider Gufo EVO-X3 Hybrid e il modello. Il client non richiede GPU AMD, pesi locali o SSH.
+5. **Verifica** — apri una cartella autorizzata o una sua sottocartella e chiedi a OpenCode di cercare una funzione con gufo_search_project. La prima scansione può richiedere tempo. La cartella corrente viene riconosciuta automaticamente.
 
 ### Come fermare Gufo
 
@@ -88,11 +94,11 @@ Con il solo uso locale il file non viene creato. Chiudi il launcher con **Server
 
 ### Modelli già presenti in LM Studio
 
-La RC10 usa i percorsi originali dei file compatibili. Controlla prima `%USERPROFILE%\.lmstudio\models`. Per una libreria personalizzata imposta `GUFO_LM_MODELS` sul percorso della cartella prima di avviare installer e launcher. Il primo controllo SHA-256 può richiedere diversi minuti. Con **0** rilevi i modelli già pronti. Seleziona un modello per preparare eventuali conversioni e scaricare i soli componenti mancanti. Eliminare o spostare un file in LM Studio può renderlo indisponibile in Gufo. Dopo uno spostamento aggiorna il percorso e ripeti la scansione.
+La RC11 usa i percorsi originali dei file compatibili. Controlla prima `%USERPROFILE%\.lmstudio\models`. Per una libreria personalizzata imposta `GUFO_LM_MODELS` sul percorso della cartella prima di avviare installer e launcher. Il primo controllo SHA-256 può richiedere diversi minuti. Con **0** rilevi i modelli già pronti. Seleziona un modello per preparare eventuali conversioni e scaricare i soli componenti mancanti. Eliminare o spostare un file in LM Studio può renderlo indisponibile in Gufo. Dopo uno spostamento aggiorna il percorso e ripeti la scansione.
 
 ## Project lifecycle
 
-The pinned status strip follows the running engine and its launch template. Use RC10 on both PCs. The client polls the OpenCode project list including archived entries every minute. Two consecutive successful snapshots without a previously matched ID trigger scoped deletion. Offline requests survive a restart. Closing or archiving a project does not trigger deletion. Use Elimina-dati-remoti.cmd for explicit removal. Server-managed project indexes and tagged activity expire after more than 14 days without queries. Older untagged shared engine checkpoints are excluded. Remote project source files and indexes stay on the client.
+The pinned status strip follows the running engine and its launch template. Use RC11 on both PCs. The client polls the OpenCode project list including archived entries every minute. Two consecutive successful snapshots without a previously matched ID trigger scoped deletion. Offline requests survive a restart. Closing or archiving a project does not trigger deletion. Use Elimina-dati-remoti.cmd for explicit removal. Server-managed project indexes and tagged activity expire after more than 14 days without queries. Older untagged shared engine checkpoints are excluded. Remote project source files and indexes stay on the client.
 
 ## Server menu
 
@@ -104,8 +110,8 @@ Extract the entire archive before installing. Choose one role per PC. Both use a
 
 - **Server → Stop server** closes the model, NPU search, launcher and HTTPS listener. Automatic startup stays paused until you explicitly reopen Gufo. To switch models while keeping the launcher running choose **Stop model**.
 - **Server** — run Install.cmd, choose 1, select a model or skip, then enter the server’s private IPv4. Enter the client IP to request a private-profile firewall rule or configure TCP 18443 manually. The launcher owns the HTTPS listener. Keep it running. Choosing no IP allows local use. For unattended local-only setup on a new PC use Install.cmd --mode server --model tbrill.
-- **Client** — close OpenCode, run the Client installer, supply the transferred pairing file, approve the project roots and reopen OpenCode. Approved folders include their eligible subdirectories. Use the Gufo Client shortcut to start the local bridge. Stop-Client.cmd stops it. Client.cmd lets you change the folder list, pair again and refresh model metadata. Existing independent OpenCode providers are preserved. Avoid running two Gufo bridges on one PC.
-- **Client upgrades** — close OpenCode and run `%LOCALAPPDATA%\Gufo Client\Stop-Client.cmd`. Run Install.cmd from the Client ZIP or choose Client in the full installer. Pairing and project approvals persist. RC10 checks context, input and output limits on startup and every 60 seconds over the paired connection. It backs up changed profiles, requests an OpenCode reload when available and retries offline. Run Verifica.cmd to refresh and inspect Verifica-contesto.txt. RC5 supports context synchronization. Both sides need RC7 or later for the complete remote search breakdown.
+- **Client** — close OpenCode, run the Client installer, supply the transferred pairing file, then open OpenCode. Selecting Gufo enables indexing of the active local workspace automatically, including eligible subdirectories. Use the Gufo Client shortcut to start the local bridge. Stop-Client.cmd stops it. Client.cmd lets you pair again and refresh model metadata. Existing independent OpenCode providers are preserved. Avoid running two Gufo bridges on one PC.
+- **Client upgrades** — Run Install.cmd from the Client ZIP or choose Client in the full installer. The installer waits for idle, stops and restarts the local bridge and preserves pairing and existing folder approvals. RC11 checks context, input and output limits on startup and every 60 seconds over the paired connection. It backs up changed profiles, requests an OpenCode reload when available and retries offline. Run Verifica.cmd to refresh and inspect Verifica-contesto.txt. RC5 supports context synchronization. Both sides need RC7 or later for the complete remote search breakdown.
 - **Privacy** — the client sends chat content, images, search queries and eligible source excerpts with relative file names over HTTPS. Indexing can start when an authorized workspace opens. Local exclusions include .gitignore, hidden paths, linked files and common secret patterns. These filters cannot detect every secret. Only authorize projects you can share with the server. Removing permission stops new indexing after restart. The local index cache remains under the client’s cache/projects folder.
 - **Pairing** — the client trusts the supplied server certificate and uses a separate bearer credential. The LAN routes are limited to chat completions, model metadata and embeddings. File access, project leases, admin commands and the dashboard stay local. Keep both configuration folders private. Close the launcher and run Server.cmd to regenerate pairing credentials, change the server IP or disable sharing. Keep the current pairing when prompted to change only the firewall rule. Reopen Gufo and repeat client setup after rotation, an IP change or certificate expiry (one year). Remove the firewall rule Gufo-EVO-X3-HTTPS-18443 when no longer needed.
 - **Search** — Remote clients require a successful NPU and FAISS lookup for unfamiliar code, including shell and execute calls. Known files support direct reads. Authorized roots include eligible descendants and inherited exclusions. Performance → NPU search shows the server’s remote calls separately from local retrieval. Only actual embedding requests are counted. The server cannot see client-side cache hits or the number of matching excerpts.
@@ -126,7 +132,7 @@ Extract the entire archive before installing. Choose one role per PC. Both use a
 
 ¹ Maximum download in decimal GB for a fresh library, including the matching projector and draft where applicable. **Allow 175 GB free for Standard or Uncensored**. Both can reuse a verified Multilingual Fix source for conversion. Otherwise the installer builds it from pinned inputs and an adapter. Newly downloaded base weights and adapter files used only to build the conversion are discarded after verification. Existing local inputs are preserved. TBrill requires both shards. Weights are downloaded separately and remain subject to each publisher’s terms.
 
-RC10 reads verified GGUF files directly from LM Studio before looking in Gufo’s library. The default is `%USERPROFILE%\.lmstudio\models`. Set `GUFO_LM_MODELS` in your user environment for a custom location. Reuse creates no hard links or duplicate weights. Models, drafts and projectors are validated individually. File identity, size and timestamps are cached after SHA-256 verification. Keep both TBrill shards together. Incomplete external pairs require repair in their original folder. Changes to the LM Studio library can affect Gufo until the next scan.
+RC11 reads verified GGUF files directly from LM Studio before looking in Gufo’s library. The default is `%USERPROFILE%\.lmstudio\models`. Set `GUFO_LM_MODELS` in your user environment for a custom location. Reuse creates no hard links or duplicate weights. Models, drafts and projectors are validated individually. File identity, size and timestamps are cached after SHA-256 verification. Keep both TBrill shards together. Incomplete external pairs require repair in their original folder. Changes to the LM Studio library can affect Gufo until the next scan.
 
 Standard uses one converted model with or without DFlash2. Uncensored can use the original LM Studio head when DFlash2 is off. Gufo retains compatible conversions, required drafts and the converted Vision projector where needed. Choose a model to prepare missing components. Skip performs a local scan only. Search assets are handled separately.
 
