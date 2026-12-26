@@ -1,4 +1,4 @@
-import { text } from "./i18n.js";
+import { text,t,locale } from "./i18n.js";
 import { $, api, apiWithHeaders, notice } from "./api.js";
 import { sameSettings } from "./settings-form.js";
 import { ask } from "./dialogs.js";
@@ -12,13 +12,59 @@ export function createPresets(initial, form, action, onChange, devices) {
 
   function selected() { return document.presets.find((preset) => preset.id === selectedId); }
   function savedValues() { return { ...selected().settings, ...document.launcher }; }
-  function dirty() { return devices.dirty() || !sameSettings(form.values(), savedValues()); }
+  const local=globalThis.document.querySelector('meta[name="gufo-token"]').content!=="lan";
+  const body=$("prompt-body"),enabled=$("prompt-enabled"),model=$("model-select");
+  const modelKey=row=>row.settings.model.replaceAll("\\","/").toLowerCase();
+  const savedPrompt=()=>selected().prompt||{text:"",enabled:false};
+  const promptData=()=>local?{prompt:{text:body.value,enabled:enabled.checked}}:{};
+  const promptDirty=()=>local&&(body.value!==savedPrompt().text||enabled.checked!==savedPrompt().enabled);
+  $("template-prompt").hidden=!local;
+  body.addEventListener("input",()=>{enabled.checked=!!body.value.trim()});
+  function showPrompt(){
+    body.value=savedPrompt().text;enabled.checked=savedPrompt().enabled;
+  }
+  showPrompt();
+  function promptState(){
+    $("prompt-state").textContent=selected().name+" · "+t(enabled.checked?"On":"Off");
+    $("prompt-count").textContent=body.value.length.toLocaleString(locale())+" / "+(4096).toLocaleString(locale());
+    $("prompt-clear").disabled=!body.value&&!enabled.checked;
+    body.setCustomValidity(enabled.checked&&!body.value.trim()?t("Enter instructions or turn off the prompt."):"");
+  }
+  function updatePrompt(value){
+    body.value=value;enabled.checked=!!value;
+    body.dispatchEvent(new Event("input",{bubbles:true}));
+    body.focus();
+  }
+  $("prompt-clear").onclick=()=>updatePrompt("");
+  for(const [id,value] of [
+    ["coding","Inspect the relevant code before editing. Prefer small, focused edits. Verify changes with targeted tests and report what you could not verify."],
+    ["loop","If two attempts produce the same result, stop repeating them. Check the latest evidence and choose a different approach. Write large files in small, verifiable steps. Never repeat a block merely to extend output."]
+  ])$("prompt-"+id).onclick=()=>{
+    const next=[body.value.trimEnd(),value].filter(Boolean).join("\n\n");
+    if(next.length<=4096&&!body.value.includes(value))updatePrompt(next);
+  };
+  $("new-template").hidden=!local;
+  let activeGroup=null;
+  function dirty() { return promptDirty() || devices.dirty() || !sameSettings(form.values(), savedValues()); }
 
   function render() {
-    if (renderedRevision !== document.revision) {
-      $("preset-select").replaceChildren(...document.presets.map((preset) => new Option(preset.name, preset.id)));
+    promptState();
+    $("new-template").disabled=!selected().settings.model;
+    const group=modelKey(selected());
+    if (renderedRevision !== document.revision || activeGroup!==group) {
+      const byModel=new Map();
+      for(const row of document.presets){
+        const id=modelKey(row);
+        if(!byModel.has(id))byModel.set(id,row);
+      }
+      model.replaceChildren(...[...byModel].map(([key,row])=>new Option(row.model_label||row.name,row.id)));
+      model.value=byModel.get(group).id;
+      activeGroup=group;
+      $("preset-select").replaceChildren(...document.presets.filter(row=>modelKey(row)===group).map((preset) => new Option(preset.name, preset.id)));
       renderedRevision = document.revision;
     }
+    const first=document.presets.find(row=>modelKey(row)===group);
+    if(model.value!==first.id)model.value=first.id;
     if ($("preset-select").value !== pendingId) $("preset-select").value = pendingId;
 
     $("delete-preset").disabled = document.presets.length === 1;
@@ -26,6 +72,7 @@ export function createPresets(initial, form, action, onChange, devices) {
   }
 
   async function change(request) {
+    if(request.action==="save"||request.action==="create")Object.assign(request,promptData());
     const result = await api("presets", { ...request, revision: document.revision });
     document = result.document;
     hasSaved = true;
@@ -36,7 +83,7 @@ export function createPresets(initial, form, action, onChange, devices) {
     if(!devices.valid())return false;
     await change({ action: "save", id: selectedId, settings: form.values() });
     await devices.save(selectedId);
-    form.apply(savedValues());
+    form.apply(savedValues());showPrompt();
     onChange();
     notice("Changes saved.", true);
     return true;
@@ -49,22 +96,35 @@ export function createPresets(initial, form, action, onChange, devices) {
   }
 
   const select=$("preset-select");
+  async function choose(next){
+    if(next===selectedId)return true;
+    pendingId=next;
+    try{
+      return await action(async()=>{
+        if(!await mayLeave())return false;
+        const latest=await api("settings");
+        if(!latest.document.presets.some(row=>row.id===next))throw Error("Preset unavailable");
+        document=latest.document;
+        if(local && document.selected_preset!==next)
+          await change({action:"select",id:next});
+        selectedId=pendingId=next;
+        form.apply(savedValues());showPrompt();
+        await devices.refresh();
+        devices.reset(selectedId);
+        onChange();
+        return true;
+      });
+    }finally{
+      pendingId=selectedId;
+      render();
+    }
+  }
+  model.onchange=()=>choose(model.value);
   select.oninput=()=>{pendingId=select.value};
-  select.onchange=()=>{
-    const next=select.value;
-    pendingId=selectedId;
-    if(next===selectedId)return;
-    action(async()=>{
-      if(!await mayLeave())return;
-      selectedId=pendingId=next;
-      form.apply(savedValues());
-      devices.reset(selectedId);
-      onChange();
-    });
-  };
+  select.onchange=()=>choose(select.value);
   $("save-button").addEventListener("click", () => action(save));
 
-  for (const [button, operation] of [["save-as-preset", "create"], ["rename-preset", "rename"]]) {
+  for (const [button, operation] of [["new-template", "create"], ["rename-preset", "rename"]]) {
     $(button).addEventListener("click", () => action(async () => {
       if (operation === "create" && (!form.valid() || !devices.valid())) return;
       text($("preset-name-title"), operation === "create" ? "Save as a new preset" : "Rename preset");
@@ -74,7 +134,7 @@ export function createPresets(initial, form, action, onChange, devices) {
                      ...(operation === "create" ? { settings: form.values() } : {}) });
       if (operation === "create") {
         selectedId = pendingId = document.selected_preset;
-        form.apply(savedValues());
+        form.apply(savedValues());showPrompt();
         await devices.save(selectedId);
         devices.reset(selectedId);
       }
@@ -89,7 +149,7 @@ export function createPresets(initial, form, action, onChange, devices) {
     if (await ask($("delete-dialog")) !== "delete") return;
     await change({ action: "delete", id: selectedId });
     selectedId = pendingId = document.selected_preset;
-    form.apply(savedValues());
+    form.apply(savedValues());showPrompt();
     devices.reset(selectedId);
     onChange();
     notice("Preset deleted.", true);
@@ -153,5 +213,5 @@ export function createPresets(initial, form, action, onChange, devices) {
     }
   }
 
-  return { get id() { return selectedId; }, dirty, render, acceptContext, save };
+  return { get id() { return selectedId; }, dirty, render, acceptContext, save, choose, model:()=>savedValues().served_model_name };
 }

@@ -309,11 +309,13 @@ def catalog():
     import presets
     doc = presets.load_document(ROOT / 'launcher-coding.json')
     result = {}
+    names = {}
     for p in doc['presets']:
         v = presets.resolved_settings(doc, p['id'])
         if Path(v['model']).is_file():
+            names[v['served_model_name']]=p['name']
             result[v['served_model_name']] = [v['context'], v['max_tokens'], h.accepts_images(v)]
-    return dict(models=result, revision=semantic.REVISION)
+    return dict(models=result,names=names,revision=semantic.REVISION)
 
 
 def sync(app, remote):
@@ -328,7 +330,7 @@ def sync(app, remote):
                 type(out) is not int or type(vision) is not bool):
             raise ValueError('Invalid model metadata')
     first = next(iter(rows))
-    app.write_profile(first, 18090, *rows[first], folder=app.suite_links.CONFIG, remote_rows=rows)
+    app.write_profile(first, 18090, *rows[first], folder=app.suite_links.CONFIG, remote_rows=rows,remote_names=info.get("names",{}))
     print(f'OpenCode: {len(rows)} models, {sum(m[2] for m in rows.values())} Vision', flush=True)
 
 

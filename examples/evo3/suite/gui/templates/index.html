@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/static/performance.css?v=release1">
   
   <script src="/static/app.js?v=release1" type="module"></script>
-  <script src="/static/suite.js" type="module"></script>
+  <link rel="stylesheet" href="/static/dashboard.css">
   
   
 </head>
@@ -22,10 +22,11 @@
       <a class="brand" href="/"><img src="/logo.jpg" alt="Gufo owl" data-i18n-alt="Gufo owl"><span>gufo <small>EVO-X3 HYBRID</small></span></a>
       <nav class="view-nav" aria-label="Primary views" data-i18n-aria-label="Primary views">
         <button type="button" id="nav-launcher" class="nav-tab active" aria-current="page" data-i18n="Launcher">Launcher</button>
+        <button type="button" id="nav-models" class="nav-tab" data-i18n="Models" hidden>Models</button>
         <button type="button" id="nav-performance" class="nav-tab">Performance</button>
         <button type="button" id="suite-bank" class="nav-tab" data-i18n="Test bench" hidden>Test bench</button>
         <button type="button" id="suite-opencode" class="nav-tab" hidden>OpenCode</button>
-        <button type="button" id="suite-manage" class="nav-tab" data-i18n="Models" hidden>Models</button>
+
         <button type="button" id="nav-setup" class="nav-tab" data-i18n="Setup">Setup</button>
       </nav>
     </div>
@@ -39,25 +40,10 @@
       <button type="button" id="exit-button" class="quiet" data-i18n="Exit" data-i18n-title="Close server and launcher" title="Close server and launcher">Exit</button>
     </div>
   </header>
-  <dialog id="suite-dialog" aria-labelledby="suite-title">
-    <div class="view-head"><h2 id="suite-title" data-i18n="Model library">Model library</h2>
-      <button id="suite-close" type="button" data-i18n="Close">Close</button></div>
-    <p id="suite-info" role="status"></p>
-    <div class="suite-actions">
-      <button data-suite="models" data-i18n="Open models folder">Open models folder</button>
-      <button data-suite="scan" data-i18n="Rescan models">Rescan models</button>
-    </div>
-    <p data-i18n="The suite checks local GGUF files first. Missing weights are downloaded from Hugging Face.">The suite checks local GGUF files first. Missing weights are downloaded from Hugging Face.</p>
-    <div class="suite-actions">
-      <button data-suite="standard">Qwen4 Standard Q6_K</button>
-      <button data-suite="uncensored">Qwen4 Uncensored Q6_K</button>
-      <button data-suite="embedding">EmbeddingGemma 2 · NPU</button>
-    </div>
-    <p id="suite-error" role="alert"></p>
-  </dialog>
   <main>
+    {% include "dashboard.html" %}
     <div id="launcher-view">
-    <h1 class="visually-hidden" data-i18n="Model server">Model server</h1>
+    <div class="dash-title"><h1 class="dash-heading" data-i18n="Model &amp; template">Model &amp; template</h1><span id="preset-features"></span></div>
     <section id="install-banner" class="install-banner" hidden aria-labelledby="install-banner-title">
       <div class="install-banner-copy">
         <strong id="install-banner-title" data-i18n="Gufo engine is not installed yet.">Gufo engine is not installed yet.</strong>
@@ -116,7 +102,7 @@
           
         </fieldset>
         </div></details>
-<details class="fold" id="file-options"><summary><span  data-i18n="Model files">Model files</span></summary><div class="fold-body">          <label for="model_family" data-i18n="Model family">Model family</label>
+<details class="fold" id="file-options" hidden><summary><span  data-i18n="Model files">Model files</span></summary><div class="fold-body">          <label for="model_family" data-i18n="Model family">Model family</label>
           <select id="model_family" name="model_family"></select>
           
           <p id="family-warning" class="hint extensions-warning" role="status" hidden></p>
@@ -166,7 +152,7 @@
             <div id="extension-options-list"></div>
           </div>
 </div></details>
-<details class="fold" id="api-options"><summary><span  data-i18n="API connection">API connection</span></summary><div class="fold-body"><div class="field-grid"><div><label for="host" data-i18n="Bind address">Bind address</label><input id="host" name="host" type="text" placeholder="127.0.0.1" required></div><div><label for="port" data-i18n="API port">API port</label><input id="port" name="port" type="number" min="1" max="65535" step="1" required></div></div><div><label for="served_model_name" data-i18n="API model name">API model name</label><input id="served_model_name" name="served_model_name" type="text" required></div>
+<details class="fold" id="api-options"><summary><span  data-i18n="API connection">API connection</span></summary><div class="fold-body"><div class="field-grid"><div><label for="host" data-i18n="Bind address">Bind address</label><input id="host" name="host" type="text" placeholder="127.0.0.1" required></div><div><label for="port" data-i18n="API port">API port</label><input id="port" name="port" type="number" min="1" max="65535" step="1" required></div></div><div><label for="served_model_name" data-i18n="API model name">API model name</label><input id="served_model_name" readonly name="served_model_name" type="text" required></div>
 <div class="connection"><span data-i18n="OpenCode gateway">OpenCode gateway</span><code id="gateway-url">http://127.0.0.1:18090/v1</code><button type="button" id="copy-gateway" class="quiet" data-i18n="Copy">Copy</button></div>
 <div class="connection"><span data-i18n="Engine endpoint">Engine endpoint</span><code id="api-url"></code><button type="button" id="copy-url" class="quiet" data-i18n="Copy">Copy</button></div></div></details>
       <details class="fold adapters-card" id="text-adapters-card"
@@ -178,8 +164,13 @@
         <label class="check-label adapter-inactive"><input id="lora_init_without_apply" name="lora_init_without_apply" type="checkbox"> <span data-i18n="Start with adapters inactive">Start with adapters inactive</span></label>
         
       </details>
-<details class="fold" ><summary><span  data-i18n="Launch command">Launch command</span></summary><div class="fold-body"><pre id="command"></pre></div></details>
+<details class="fold" hidden><summary><span  data-i18n="Launch command">Launch command</span></summary><div class="fold-body"><pre id="command"></pre></div></details>
 </div>
+  <div class="server-controls">
+    <span id="status" role="status" class="status stopped" data-i18n="Checking…">Checking…</span>
+    <button type="button" id="stop-button" class="stop" disabled><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor"/></svg><span data-i18n="Stop all">Stop all</span></button>
+    <button type="submit" id="start-button" class="primary" disabled><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><path d="M3 1.5v13L14 8z" fill="currentColor"/></svg><span data-i18n="Start server">Start server</span></button>
+  </div>
 </form>
 <form id="service-settings" hidden></form>
 {% include "hybrid.html" %}

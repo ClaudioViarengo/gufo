@@ -61,6 +61,31 @@ def adjust(app, remote, stop=None):
     text = old.decode('utf-8-sig')
     results = {}
     changed = False
+    names=info.get('names',{})
+    if names:
+        if set(names)!=set(info['models']) or not all(isinstance(v,str) and 0<len(v)<=80 for v in names.values()):
+            raise ValueError('Catalogo template non valido.')
+        for name,(ctx,out,vision) in info['models'].items():
+            if not re.fullmatch(r'[A-Za-z0-9._-]{1,180}',name) or type(vision)!=bool:
+                raise ValueError('Identificatore template non valido.')
+            if name not in models:
+                inputs=['text','image'] if vision else ['text']
+                models[name]=dict(name=names[name],limit={})
+                if section=='providers':
+                    models[name]['capabilities']=dict(tools=True,input=inputs,output=['text'])
+                    if out==-1:models[name]['body']=dict(max_tokens=None,max_completion_tokens=None,reasoning_budget_tokens=-1)
+                else:
+                    models[name]['tool_call']=True
+                    if vision:models[name].update(attachment=True,modalities=dict(input=inputs,output=['text']))
+                changed=True
+            if models[name].get('name')!=names[name]:
+                models[name]['name']=names[name]
+                changed=True
+        for stale_id in list(models):
+            if re.fullmatch('template-[a-f0-9]{16}',stale_id) and stale_id not in names:
+                del models[stale_id]
+                changed=True
+        if changed:text=app.put(text,[section,app.provider_id,'models'],models)
     for name,row in info['models'].items():
         if name not in models:
             continue

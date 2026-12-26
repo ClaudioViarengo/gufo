@@ -5,6 +5,51 @@ export function createActivity(state,hybrid){
  const view=$("pf-api"),box=$("api-output"),list=$("api-calls"),hold=$("api-hold"),copy=$("api-copy");
  const last=$("api-latest"),alert=$("api-alert");
  let active=false,paused=false,pinned="",reading="",data=null,pending=false,timer,copyTimer;
+ const local=["localhost","127.0.0.1","[::1]"].includes(location.hostname);
+ const panel=document.createElement("section"),title=document.createElement("strong"),preview=document.createElement("pre");
+ const controlsBox=document.createElement("label"),guard=document.createElement("input"),note=document.createElement("div");
+ const tr=(it,en)=>locale()==="it"?it:en;
+ let supported=true,changing=false;
+ panel.hidden=controlsBox.hidden=true;
+ panel.style.cssText="margin:12px 18px;min-width:0";
+ preview.style.cssText="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunken);padding:12px;border:1px solid var(--line);border-radius:8px;font-size:13px";
+ title.style.overflowWrap="anywhere";
+ note.style.cssText="font-size:13px;margin:6px 0;color:var(--danger-ink)";
+ guard.type="checkbox";
+ controlsBox.style.cssText="display:flex;gap:8px;align-items:center;margin:10px 18px;font-size:13px";
+ controlsBox.append(guard,document.createTextNode(tr("Interrompi solo le nuove risposte con write ripetitivo","Stop only new responses with repetitive write output")));
+ controlsBox.title=tr("Solo per questo avvio. Anche i dati ripetitivi validi possono attivare il filtro.","For this run only. Valid repetitive data can also trigger the filter.");
+ panel.append(title,note,preview);
+ if(local)box.before(controlsBox,panel);
+ guard.onchange=async()=>{
+   changing=guard.disabled=true;
+   try{guard.checked=(await api("performance/write",{enabled:guard.checked})).enabled}
+   catch(e){guard.checked=!guard.checked;status(e.message)}
+   finally{changing=guard.disabled=false}
+ };
+ function drawWrite(call,changed){
+   if(!local)return;
+   const details=data.writeInfo;
+   controlsBox.hidden=!details;
+   if(details&&!changing)guard.checked=details.enabled;
+   const writes=details?.writes||[];
+   panel.hidden=!writes.length&&!call?.tools.includes("write");
+   if(panel.hidden)return;
+   const follow=changed||preview.scrollHeight-preview.scrollTop-preview.clientHeight<40;
+   const loop=writes.some(w=>w.loop),large=writes.some(w=>w.count>=65536);
+   const stalled=call.phase==="running"&&call.ms>=180000;
+   text(title,tr("Anteprima write · contenuto generato","Write preview · generated content"));
+   const warning=details?.blocked?tr("Risposta interrotta per ripetizione.","Response stopped due to repetition."):
+     loop?tr("Possibile loop: blocchi identici ripetuti.","Possible loop: repeating identical blocks."):
+     large||stalled?tr("Generazione lunga. Verifica se il contenuto avanza.","Long generation. Check for progress."):"";
+   text(note,warning+(details?.armed&&!details.blocked?tr(" · Protezione attiva"," · Guard active"):""));
+   const waiting=details?tr("In attesa di contenuto…","Waiting for content…"):tr("Anteprima disponibile dopo il prossimo riavvio di Gufo.","Preview available after the next Gufo restart.");
+   text(preview,writes.length?writes.map(w=>{
+     const meta=[w.path||"write",num(w.count)+tr(" caratteri"," characters"),w.truncated?tr("ultimi 32.768","last 32,768"):"",w.loop?tr("periodo ","period ")+w.period:""].filter(Boolean);
+     return meta.join(" · ")+"\n"+w.content;
+   }).join("\n\n"):waiting);
+   if(follow)preview.scrollTop=preview.scrollHeight;
+ }
  const clock=at=>new Date(at).toLocaleTimeString(locale(),{hour12:false});
  const num=n=>n.toLocaleString(locale());
  const duration=n=>n<1000?num(n)+" ms":(n/1000).toLocaleString(locale(),{maximumFractionDigits:1})+" s";
@@ -49,6 +94,7 @@ export function createActivity(state,hybrid){
    if(!pinned&&list.scrollTop<4)list.scrollTop=0;
    const changed=reading!==data.selected;
    reading=data.selected;
+   drawWrite(selected,changed);
    const tail=changed||box.scrollHeight-box.scrollTop-box.clientHeight<35;
    const call=selected,stats=$("api-stats"),tools=$("api-tools"),cut=$("api-cut");
    const friendly=call?.model&&hybrid().presets.find(p=>p.model===call.model)?.name;
@@ -98,6 +144,10 @@ export function createActivity(state,hybrid){
    pending=true;
    try{
      const next=await api("performance/activity"+(id?"?id="+id:""));
+     if(local&&supported){
+       try{next.writeInfo=await api("performance/write?id="+(next.selected||""))}
+       catch(e){if(e.status===404)supported=false;else throw e}
+     }
      if(visible()&&id===pinned){data=next;status("");draw()}
    }catch(e){if(visible())status(e.message)}
    finally{

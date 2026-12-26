@@ -1,11 +1,16 @@
 <section class="server-toolbar" aria-label="Model server" data-i18n-aria-label="Model server">
   <div class="preset-selector">
-    <div class="preset-caption"><label for="preset-select" data-i18n="Model preset">Model preset</label>
+    <div class="preset-caption"><label for="model-select" data-i18n="Model">Model</label></div>
+    <select id="model-select"></select>
+  </div>
+  <div class="preset-selector">
+    <div class="preset-caption"><label for="preset-select" data-i18n="Template">Template</label>
       <span id="saved-state" role="status"></span>
     </div>
     <select id="preset-select"></select>
   </div>
   <div class="preset-controls">
+    <button type="button" id="new-template" data-i18n="New template">New template</button>
     <button type="button" id="save-button" data-i18n="Save changes">Save changes</button>
     <details class="preset-menu" id="preset-menu">
       <summary aria-label="Preset options" data-i18n-aria-label="Preset options" title="Preset options" data-i18n-title="Preset options">
@@ -13,7 +18,7 @@
       </summary>
       <div class="menu-items">
         <button type="button" id="unload-model" disabled data-i18n="Unload model only">Unload model only</button>
-        <button type="button" id="save-as-preset" data-i18n="Save as…">Save as…</button>
+
         <button type="button" id="rename-preset" data-i18n="Rename">Rename</button>
         <button type="button" id="export-presets" data-i18n="Export presets">Export presets</button>
         <button type="button" id="import-presets" data-i18n="Import presets">Import presets</button>
@@ -23,10 +28,18 @@
       </div>
     </details>
   </div>
-  <div class="server-controls">
-    <span id="status" role="status" class="status stopped" data-i18n="Checking…">Checking…</span>
-    <button type="button" id="stop-button" class="stop" disabled><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor"/></svg><span data-i18n="Stop all">Stop all</span></button>
-    <button type="submit" id="start-button" class="primary" disabled><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><path d="M3 1.5v13L14 8z" fill="currentColor"/></svg><span data-i18n="Start server">Start server</span></button>
-  </div>
 </section>
 <div class="launch-messages"><p id="next-launch-note" class="hint" hidden></p><p id="runtime-note" class="hint" hidden></p></div>
+<details class="fold template-prompt" id="template-prompt" open>
+  <summary><span>System Prompt</span><small id="prompt-state"></small></summary>
+  <div class="prompt-content">
+    <div class="prompt-top">
+      <label class="check-label"><input type="checkbox" id="prompt-enabled"><span data-i18n="Enabled for this template">Enabled for this template</span></label>
+      <button type="button" id="prompt-coding">Coding</button>
+      <button type="button" id="prompt-loop">Anti-loop</button>
+      <button type="button" id="prompt-clear" data-i18n="Clear prompt">Clear prompt</button>
+    </div>
+    <textarea id="prompt-body" rows="4" maxlength="4096" aria-label="System Prompt" data-i18n-placeholder="Instructions for this template…" placeholder="Instructions for this template…"></textarea>
+    <div class="prompt-bottom"><span data-i18n="Adds instructions to the next request without replacing the client prompt.">Adds instructions to the next request without replacing the client prompt.</span><span id="prompt-count"></span></div>
+  </div>
+</details>

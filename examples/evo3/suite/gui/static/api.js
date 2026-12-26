@@ -17,7 +17,7 @@ export async function apiWithHeaders(path, body) {
   }
   const response = await fetch(`/api/${path}`, {
     method: body === undefined ? "GET" : "POST",
-    headers: { "X-Gufo-Token": token, "Content-Type": "application/json" },
+    headers: { "X-Gufo-Token": token, ...(token==="lan"?{}:{"X-Gufo-Templates":"1"}), "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: serialized }),
   });
   // Errors from the HTTP server itself, such as an oversized body, are plain text.

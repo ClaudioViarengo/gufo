@@ -570,8 +570,9 @@ export function createSettingsForm(initial, families, modes, onEdit, initialExte
     onEdit();
   }
 
-  element.addEventListener("input", edited);
-  element.addEventListener("change", edited);
+  for(const name of ["input","change"])element.addEventListener(name,event=>{
+    if(!["model-select","preset-select"].includes(event.target.id))edited();
+  });
   element.addEventListener("invalid", (event) => {
     const details = event.target?.closest?.("details");
     if (details) details.open = true;
@@ -615,7 +616,8 @@ export function createSettingsForm(initial, families, modes, onEdit, initialExte
   apply(initial);
   return { values, apply, setExtensions, update, valid() {
     if (element.checkValidity()) return true;
-    const input = element.querySelector("input:invalid, select:invalid");
+    const input = element.querySelector("input:invalid, select:invalid, textarea:invalid");
+    if(input.id==="prompt-body")throw new Error(input.validationMessage);
     const label = input.labels?.[0];
     const row = input.closest?.("[data-adapter-row]");
     let field;

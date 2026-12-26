@@ -13,7 +13,7 @@ DESKTOP=Path(os.environ['LOCALAPPDATA'])/'Programs/ai.opencode.desktop/opencode-
 X2=Path(os.environ['LOCALAPPDATA'])/'Gufo-EVO-X2'
 PROJECTS=HOME/'Documents/OpenCode'
 BANK=ROOT/'Banco'/'Studio'
-BUNDLE_VERSION='3.0.0-rc.7'
+BUNDLE_VERSION='3.0.0-rc.8'
 
 def bank_file():
     if PORTABLE:return BANK/'studio.py'
@@ -96,10 +96,13 @@ def discover(config):
             path=ROOT/'turbo'/('model.txt' if k==lm.DECKARD else 'tbrill-model.txt')
             if not path.exists() or path.read_text('utf8')!=str(p):atomic(path,str(p))
         if existing:
-            settings=existing['settings']
-            settings.update(model=str(p),mmproj=str(vis or ''),dflash_model=str(draft or ''))
-            if not draft and settings.get('speculative')=='dflash2':
-                settings['speculative']='off'
+            previous=existing['settings']['model']
+            for row in rows:
+                settings=row['settings']
+                if row is not existing and (not previous or settings['model']!=previous):continue
+                settings.update(model=str(p),mmproj=str(vis or ''),dflash_model=str(draft or ''))
+                if not draft and settings.get('speculative')=='dflash2':
+                    settings['speculative']='off'
             continue
         ident='suite-'+hashlib.sha256(k.encode()).hexdigest()[:14]
         values=dict(model_family=family,model=str(p),served_model_name=k,
@@ -197,23 +200,26 @@ def attach(gui,namespace,manager):
     app=SimpleNamespace(**namespace)
     lock=threading.Lock()
     progress={'busy':False,'error':'','last':''}
+    catalog=json.loads((ROOT/'catalog.json').read_bytes()) if PORTABLE else {}
     def execute(action):
         status=''
         try:
             if action=='embedding':
                 embedding()
-            elif action in ('standard','uncensored'):
-                import prepare_models
-                kind=action.capitalize()
-                library=ml.lm_root()
-                prepare_models.prepare(kind,prepare_models.find_local(kind,library),library)
-            if action!='embedding':
+            elif action in catalog:
+                import select_model
+                select_model.install(action)
+            elif action=='scan':
                 discover(app.settings_file)
+            if action!='embedding':
+                gui.config['RELOAD_CATALOG']()
                 sync_provider(app)
         except Exception as exc:
             status=str(exc)[:280]
         finally:
-            with lock:progress.update(busy=False,error=status,last=action)
+            with lock:
+                gui.config['INSTALLING']=False
+                progress.update(busy=False,error=status,last=action,current='')
     if PORTABLE and os.environ.pop('GUFO_INSTALL_NPU','')=='1':
         progress['busy']=True
         threading.Thread(target=execute,args=('embedding',),daemon=True).start()
@@ -221,10 +227,30 @@ def attach(gui,namespace,manager):
     def info():
         import semantic
         path=bank_file()
+        doc=app.presets.load_document(app.settings_file)
+        saved={p['settings']['served_model_name']:p for p in doc['presets'] if Path(p['settings']['model']).is_file()}
+        items=[]
+        for key,item in catalog.items():
+            row=saved.get(item['model'])
+            v=row['settings'] if row else {}
+            draft=any('-DFlash2-' in f['url'] for f in item['files'])
+            items.append(dict(key=key,name=item['name'],vision=item['vision'],draft=draft,
+                conversion=bool(item['recipe']),size=sum(f['size'] for f in item['files']),
+                id=row['id'] if row else None,ready=bool(row and (not item['vision'] or app.hybrid.accepts_images(v))
+                and (not draft or Path(v.get('dflash_model','')).is_file()))))
         with lock:
-            return jsonify(**progress,bench=bool(path and path.is_file()),desktop=DESKTOP.is_file(),
-               release=PORTABLE,embedding=semantic.checkpoint_ready(),models=sum(
-               Path(p['settings']['model']).is_file() for p in app.presets.load_document(app.settings_file)['presets']))
+            download=None
+            active=catalog.get(progress.get('current'))
+            if active:
+                for asset in active['files']:
+                    filename=asset['url'].rsplit('/',1)[1]+'.part'
+                    directory='sources' if active['recipe'] else progress['current']
+                    try:size=(ROOT/'models'/directory/filename).stat().st_size
+                    except OSError:continue
+                    download=dict(bytes=size,total=asset['size'])
+                    break
+            return jsonify(**progress,download=download,items=items,idle=manager.snapshot()['state']=='stopped',bench=bool(path and path.is_file()),desktop=DESKTOP.is_file(),
+               release=PORTABLE,embedding=semantic.checkpoint_ready(),models=len({v['settings']['model'] for v in saved.values()}))
     @gui.post('/api/suite')
     def launch():
         action=(request.get_json() or {}).get('action')
@@ -241,11 +267,12 @@ def attach(gui,namespace,manager):
             subprocess.Popen([DESKTOP],cwd=DESKTOP.parent,env=env)
         elif PORTABLE and action=='models':
             os.startfile(ROOT/'models')
-        elif PORTABLE and action in ('standard','uncensored','scan','embedding'):
+        elif PORTABLE and (action in catalog or action in ('scan','embedding')):
             if manager.snapshot()['state']!='stopped':return jsonify(error='Stop the model before updating the catalog.'),409
             with lock:
                 if progress['busy']:return jsonify(error='Already running.'),409
-                progress.update(busy=True,error='',last='')
+                if not gui.config['RESERVE_CATALOG']():return jsonify(error='Unload the model first.'),409
+                progress.update(busy=True,error='',last='',current=action)
                 threading.Thread(target=execute,args=(action,),daemon=True).start()
         else:return jsonify(error='Unavailable'),404
         return jsonify(ok=True)

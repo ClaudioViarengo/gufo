@@ -72,11 +72,24 @@ def gateway(gui,manager,config,key,refresh):
     manager.x3_requests=lambda:active
     gui.config["CONTEXT_SAVED"]=refresh
     activity=Activity()
+    write_guard=threading.Event()
+
+    # Separate loopback route. Never add write arguments to the LAN activity feed.
+    @gui.route('/api/performance/write', methods=['GET','POST'])
+    def write_activity():
+        if request.remote_addr not in ('127.0.0.1','::1'):return jsonify(error='Local only'),403
+        if request.method=='POST':
+            data=request.get_json(silent=True)
+            if not isinstance(data,dict) or type(data.get('enabled')) is not bool:
+                return jsonify(error='Expected a boolean'),400
+            (write_guard.set if data['enabled'] else write_guard.clear)()
+        return jsonify(**activity.preview(request.args.get('id')),enabled=write_guard.is_set())
 
     @gui.get('/api/performance/activity')
     def live_activity():
         return jsonify(activity.get(request.args.get('id')))
 
+    import system_prompts
     with gui.test_client() as client:
         page=client.get('/').get_data(as_text=True)
         token=re.search(r'name="gufo-token" content="([^"]+)"',page)[1]
@@ -141,26 +154,30 @@ def gateway(gui,manager,config,key,refresh):
                 continue
             name=v['served_model_name']
             if name in rows:raise Problem(409,'duplicate_model','Assegna nomi API distinti ai preset.')
-            rows[name]=dict(settings=v,preset_id=p['id'])
+            rows[name]=dict(settings=v,preset_id=p['id'],label=p.get('name',name),prompt=p.get('prompt',{}))
         return rows
+
 
     def select(name):
         if not isinstance(name,str) or not name:raise Problem(400,'invalid_model','Indica model.')
-        row=catalog().get(name)
+        entries=catalog()
+        row=entries.get(name) or next((p for p in entries.values() if p['label']==name),None)
         if not row:raise Problem(404,'model_not_found','Modello non presente nei preset.')
         return row
 
-    def descriptor(name):
-        return dict(id=name,object='model',created=0,owned_by='gufo-local')
+    def descriptor(row):
+        key=row['settings']['served_model_name']
+        return dict(id=row['label'] if key.startswith('template-') else key,api_id=key,
+                    name=row['label'],display_name=row['label'],
+                    object='model',created=0,owned_by='gufo-local',context_length=row['settings'].get('context',0))
 
     @api.get('/models')
     def models():
-        return jsonify(object='list',data=[descriptor(name) for name in catalog()])
+        return jsonify(object='list',data=[descriptor(row) for row in catalog().values()])
 
-    @api.get('/models/<name>')
+    @api.get('/models/<path:name>')
     def model(name):
-        select(name)
-        return jsonify(descriptor(name))
+        return jsonify(descriptor(select(name)))
 
     def status():
         s=manager.snapshot()
@@ -233,15 +250,16 @@ def gateway(gui,manager,config,key,refresh):
         with lock:
             s=manager.snapshot()
             if 'model' in obj:
-                select(obj['model'])
+                obj['model']=select(obj['model'])['settings']['served_model_name']
                 if s['pid'] and s['model_name']!=obj['model']:busy()
             g.call.model=s.get('model_name') or ''
             stop(s)
             return jsonify(status())
 
-    def ensure(name):
+    def ensure(name,row=None):
         with lock:
-            row=select(name)
+            row=row or select(name)
+            name=row['settings']['served_model_name']
             s=manager.snapshot()
             if s['state']=='stopping':busy()
             if s['state'] in ('loading','ready') and s['model_name']!=name:
@@ -250,7 +268,7 @@ def gateway(gui,manager,config,key,refresh):
             if s['state'] not in ('loading','ready'):
                 # Preserve the desktop API's memory policy: only idle LM Studio models.
                 release_lm_studio()
-                control('start',row)
+                control('start',dict(settings=row['settings'],preset_id=row['preset_id']))
                 s=manager.snapshot()
             pid=s['pid']
         deadline=time.monotonic()+1200
@@ -281,8 +299,18 @@ def gateway(gui,manager,config,key,refresh):
         obj=payload()
         field={'/chat/completions':'messages','/responses':'input','/completions':'prompt'}[request.path]
         if field not in obj:raise Problem(400,'invalid_request','Campo mancante: '+field)
+        row=select(obj.get('model'))
+        canonical=row['settings']['served_model_name']
+        renamed=canonical!=obj['model']
+        obj['model']=canonical
+        pref=row['prompt']
+        try:
+            custom=system_prompts.inject(obj,field,pref['text'] if pref.get('enabled') else '')
+        except (ValueError,OSError) as exc:
+            raise Problem(400,'system_prompt_error','Check system prompt or message format.') from exc
         call=g.call
-        s=ensure(obj.get('model'))
+        call.guard=write_guard.is_set()
+        s=ensure(canonical,row)
         call.model=s.get('model_name') or ''
         port=engine(s)
         with lock:
@@ -317,7 +345,7 @@ def gateway(gui,manager,config,key,refresh):
             headers={'Content-Type':'application/json'}
             if client=='opencode' or 'opencode' in request.user_agent.string.lower():
                 headers['X-Gufo-Client']='opencode'
-            body=json.dumps(obj,ensure_ascii=False).encode() if signal or client is not None or tagged or budget is not None else request.get_data()
+            body=json.dumps(obj,ensure_ascii=False).encode() if custom or renamed or signal or client is not None or tagged or budget is not None else request.get_data()
             conn.request('POST','/v1'+request.path,body=body,headers=headers)
             upstream=conn.getresponse()
             mime=upstream.getheader('Content-Type','application/json')
@@ -345,6 +373,12 @@ def gateway(gui,manager,config,key,refresh):
                             break
                         try:tap.feed(block)
                         except Exception:tap.done=True  # Monitoring must not interrupt inference.
+                        if tap.stream and call.prevent_loop():
+                            phase='error'
+                            upstream.close()
+                            close()
+                            yield b'data: {"error":{"message":"Repetitive write stopped. Use smaller edits.","code":"write_loop","type":"server_error"}}\n\n'
+                            break
                         yield block
                 except Exception:
                     phase='error'

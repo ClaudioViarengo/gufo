@@ -1,3 +1,4 @@
+import {createDashboard} from "./suite.js";
 import { text, rawText, t, initLanguage } from "./i18n.js";
 import { $, api, notice } from "./api.js";
 import { createSettingsForm, sameSettings } from "./settings-form.js";
@@ -12,7 +13,7 @@ import { ask } from "./dialogs.js";
 
 import { createPerformance } from "./performance.js";
 import {createHybrid} from "./hybrid.js";
-let performanceView,devices;
+let performanceView,devices,dashboard;
 initLanguage();
 
 let form, presets, extensionsDialog, setupView, defaultSettings, busy = false, closed = false;
@@ -29,13 +30,14 @@ function isServerActive() {
 
 function setView(view) {
   currentView = view;
-  for (const key of ["launcher","performance","setup"]) {
+  for (const key of ["launcher","performance","setup","models"]) {
     const button = $("nav-"+key);
     $(key+"-view").hidden = view !== key;
     button.classList.toggle("active",view === key);
     if(view === key) button.setAttribute("aria-current","page");
     else button.removeAttribute("aria-current");
   }
+  dashboard?.show(view);
   performanceView?.show(view === "performance");
   if (view === "performance") window.dispatchEvent(new Event("gufo-performance-open"));
   if(view === "setup") setupView?.open();
@@ -63,6 +65,12 @@ function updateSetupPill() {
 function updateControls() {
   const state = runtime.state;
   const active = isServerActive();
+  if(form){
+    const context=Number($("context").value);
+    const features=[context?context.toLocaleString(document.documentElement.lang)+" token":"",
+      $("speculative").value==="dflash2"?"DFlash2":"",$("mmproj").value?"Vision":""].filter(Boolean).join("  ·  ");
+    if($("preset-features").textContent!==features)$("preset-features").textContent=features;
+  }
   const setupRunning = Boolean(setupView?.isRunning());
   $("settings-form").inert = !form || busy || closed;
   $("clear-settings").disabled = !form || busy || closed;
@@ -123,7 +131,7 @@ function edited() {
   window.dispatchEvent(new Event("gufo-launch-settings"));
   clearTimeout(previewTimer);
   const version = ++previewVersion;
-  previewTimer = setTimeout(() => preview(version), 250);
+  if(!$("file-options").hidden)previewTimer = setTimeout(() => preview(version), 250);
   if (form) {
     const currentExe = form.values().executable;
     if (inspectedExecutable !== null && currentExe !== inspectedExecutable) {
@@ -224,6 +232,7 @@ updateControls();
         notice("Modifiche pronte. Salva il preset e riavvia il modello.",true);
       }
     });
+    dashboard=createDashboard(setView,presets);
     $("nav-performance").onclick = () => setView("performance");
     const menu=$("preset-menu");
     document.addEventListener("click",e=>{if(!menu.contains(e.target)||e.target.closest(".menu-items button"))menu.open=false});
@@ -270,7 +279,9 @@ updateControls();
     edited();
     if (result.warning) notice("{detail} Defaults are shown; your saved file has not been changed.", false, { detail: result.warning });
     const params = new URLSearchParams(window.location.search);
-    if (["setup", "performance"].includes(params.get("view"))) setView(params.get("view"));
+    const target=params.get("view");
+    if (["setup","performance","models"].includes(target)&&!$("nav-"+target).hidden)setView(target);
+    else if(!form.values().model&&!$("nav-models").hidden)setView("models");
     runtime.poll();
   } catch (error) { notice("Could not load settings. {detail}", false, { detail: error.message }); }
 })();

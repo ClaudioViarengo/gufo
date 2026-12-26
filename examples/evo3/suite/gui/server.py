@@ -101,6 +101,16 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
 
     @app.after_request
     def response_headers(response):
+        if (request.path in ("/api/settings","/api/presets","/api/presets/export","/api/presets/import") and
+                response.is_json):
+            payload=response.get_json()
+            import local_models
+            for item in payload.get('document',payload).get('presets',[]):
+                if request.headers.get('X-Gufo-Templates')!='1':item.pop('prompt',None)
+                if 'document' in payload:
+                    model=item['settings']['model']
+                    item['model_label']=local_models.TITLES.get(local_models.key(model),Path(model).stem or item['name'])
+            response.set_data(json.dumps(payload))
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
@@ -132,6 +142,18 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
     def logo():
         # A small copy: the 2048px source is 2.4 MB, and responses are not cached.
         return send_file(ROOT / "assets/gufo-logo-192.jpg")
+
+    def reload_catalog():
+        nonlocal document
+        with action_lock:
+            document=load_document(config_path)
+    def reserve_catalog():
+        with action_lock:
+            if _server_is_active() or app.config.get("INSTALLING"):return False
+            app.config["INSTALLING"]=True
+            return True
+    app.config["RESERVE_CATALOG"]=reserve_catalog
+    app.config["RELOAD_CATALOG"]=reload_catalog
 
     @app.get("/api/settings")
     def settings():
@@ -317,7 +339,11 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
     def save():
         nonlocal document, load_error
         with action_lock:
-            document = save_document(config_path, change_preset(document, request.get_json()))
+            if app.config.get("INSTALLING"):abort(409,"Model preparation in progress")
+            data=request.get_json()
+            if isinstance(data,dict) and 'prompt' in data and request.headers.get("X-Gufo-Templates")!="1":
+                abort(403,"Edit prompts on the server.")
+            document = save_document(config_path, change_preset(document,data))
             sync = app.config.get("CONTEXT_SAVED")
             if sync:
                 try:
@@ -346,9 +372,12 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
         nonlocal document, load_error
         request.max_content_length = IMPORT_MAX_BYTES
         with action_lock:
+            if app.config.get("INSTALLING"):abort(409,"Model preparation in progress")
             added = import_presets(document, request.get_json())
             count = len(added["presets"]) - len(document["presets"])
             document = save_document(config_path, added)
+            callback=app.config.get("CONTEXT_SAVED")
+            if callback:callback()
             load_error = ""
             return jsonify(document=document, imported=count)
 
@@ -469,6 +498,7 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
         with action_lock:
             if shutting_down or exit_event.is_set():
                 abort(503, "The launcher is shutting down.")
+            if app.config.get("INSTALLING"):abort(409,"Model preparation in progress")
             _assert_idle_for("server")
             payload = request.get_json()
             if not isinstance(payload, dict) or set(payload) != {"settings", "preset_id"}:

@@ -91,7 +91,7 @@ def refresh_profile():
                 user.get('providers',{}).get(provider_id,{}).get('name')==label):
                 write_profile(*args,folder=global_path.parent)
 
-def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None):
+def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None,remote_names=None):
     if not re.fullmatch(r'[A-Za-z0-9._-]+',name) or ctx<0 or out==0 or out < -1:
         raise ValueError('Verifica nome API e limiti di contesto e output.')
     folder=folder or config_dir()
@@ -117,15 +117,17 @@ def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None):
     # -1 is Gufo's sentinel. OpenCode uses positive model capacities.
     provider={'name':label,'models':{}}
     rows=dict(remote_rows or {})
+    names=dict(remote_names or {})
     if remote_rows is None:
         doc=presets.load_document(settings_file)
         for entry in doc['presets']:
             v=presets.resolved_settings(doc,entry['id'])
             if not Path(v['model']).is_file():continue
+            names[v['served_model_name']]=entry['name']
             rows[v['served_model_name']]=(v['context'],v['max_tokens'],hybrid.accepts_images(v))
     rows[name]=(ctx,out,rows[name][2] if name in rows else vision)
     for name,(ctx,out,vision) in rows.items():
-        model={'name':name+' (Gufo)'}
+        model={'name':names.get(name) or name+' (Gufo)'}
         if ctx:
             model['limit']={'context':ctx,'output':ctx if out==-1 else min(ctx,out)}
             if out==-1: model['limit']['input']=ctx

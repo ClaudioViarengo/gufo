@@ -1,5 +1,6 @@
 """Short-lived, in-memory view of the local OpenAI gateway. No request bodies."""
 import json
+from write_preview import WritePreview
 import re
 import threading
 import time
@@ -24,6 +25,9 @@ class Call:
         self.model=''
         self.phase='running'
         self.tools=[]
+        self.writes={}
+        self.guard=False
+        self.blocked=False
         self.output=''
         self.truncated=False
         self.tokens=None
@@ -71,6 +75,25 @@ class Call:
         if isinstance(name,str) and re.fullmatch(r'[\w.-]{1,100}',name) and name not in self.tools and len(self.tools)<12:
             self.tools.append(name)
 
+    def arguments(self,index,name,part):
+        if type(index) is not int or not 0<=index<8:return
+        if name:
+            self.tool(name)
+            if name!='write':return
+            self.writes.setdefault(index,WritePreview())
+        preview=self.writes.get(index)
+        if preview is None:return
+        if isinstance(part,dict):part=json.dumps(part)
+        preview.feed(part)
+
+    def prevent_loop(self):
+        with self.lock:
+            if self.guard and not self.finish and any(w.loop and not w.complete for w in self.writes.values()):
+                self.blocked=True
+                self.finish='write_loop'
+                return True
+            return False
+
     def usage(self,u):
         if not isinstance(u,dict):return
         for key,alt,field in [('completion_tokens','output_tokens','tokens'),('prompt_tokens','input_tokens','prompt')]:
@@ -84,8 +107,10 @@ class Call:
         elif isinstance(content,list):
             for item in content:
                 if isinstance(item,dict) and item.get('type') in ('text','output_text'):self.text(item.get('text'))
-        for tool in msg.get('tool_calls') or []:
-            if isinstance(tool,dict):self.tool((tool.get('function') or {}).get('name'))
+        for i,tool in enumerate(msg.get('tool_calls') or []):
+            if isinstance(tool,dict):
+                fn=tool.get('function') or {}
+                self.arguments(tool.get('index',i),fn.get('name'),fn.get('arguments'))
 
     def parse(self,data):
         if not isinstance(data,dict):return
@@ -104,7 +129,11 @@ class Call:
             if kind=='response.output_text.delta':self.text(data.get('delta'))
             if kind in ('response.output_item.added','response.output_item.done'):
                 item=data.get('item') or {}
-                if item.get('type')=='function_call':self.tool(item.get('name'))
+                if item.get('type')=='function_call':
+                    idx=data.get('output_index',0)
+                    self.arguments(idx,item.get('name'),None if idx in self.writes else item.get('arguments'))
+            if kind=='response.function_call_arguments.delta':
+                self.arguments(data.get('output_index',0),None,data.get('delta'))
             obj=data.get('response') or data
             self.usage(obj.get('usage'))
             if obj.get('status')=='incomplete':self.finish='length'
@@ -171,6 +200,14 @@ class Activity:
         call=Call('/v1'+path,method)
         with self.lock:self.rows.appendleft(call)
         return call
+    def preview(self,selected):
+        with self.lock:
+            item=next((x for x in self.rows if x.id==selected),None)
+        if not item:return dict(writes=[])
+        with item.lock:
+            return dict(writes=[dict(index=i,**v.view()) for i,v in item.writes.items()],
+                        blocked=item.blocked,armed=item.guard)
+
     def get(self,selected=None):
         with self.lock:rows=list(self.rows)
         item=next((x for x in rows if x.id==selected),None)

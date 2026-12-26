@@ -42,6 +42,16 @@ def validate_name(name):
     return name.strip()
 
 
+def checked_prompt(value):
+    if not isinstance(value,dict) or set(value)!={'enabled','text'}:
+        raise ValueError('Invalid template prompt.')
+    text=value['text']
+    if (type(value['enabled'])!=bool or not isinstance(text,str) or len(text)>4096 or
+            '\0' in text or (value['enabled'] and not text.strip())):
+        raise ValueError('Enter the system prompt or disable it. Maximum 4096 characters.')
+    return dict(enabled=value['enabled'],text=text)
+
+
 def validate_document(document):
     if not isinstance(document, dict) or document.get("version") != 2:
         raise ValueError("Unsupported launcher settings version.")
@@ -61,8 +71,9 @@ def validate_document(document):
     result = deepcopy(document)
     ids, names = set(), set()
     for preset in result["presets"]:
-        if not isinstance(preset, dict) or set(preset) != {"id", "name", "settings"}:
+        if not isinstance(preset, dict) or set(preset)-{"prompt"} != {"id", "name", "settings"}:
             raise ValueError("Invalid preset.")
+        if "prompt" in preset:preset["prompt"]=checked_prompt(preset["prompt"])
         preset_id = preset["id"]
         if not isinstance(preset_id, str) or not preset_id or len(preset_id) > 80 or preset_id in ids:
             raise ValueError("Invalid or duplicate preset identity.")
@@ -77,6 +88,9 @@ def validate_document(document):
         values = validate_settings(values | launcher)
         preset["settings"] = {key: value for key, value in values.items() if key not in LAUNCHER_FIELDS}
         result["launcher"] = {key: values[key] for key in LAUNCHER_FIELDS}
+    for row in result["presets"]:
+        if any(other["id"]!=row["id"] and row["name"]==other["settings"]["served_model_name"] for other in result["presets"]):
+            raise ValueError("Choose a template name distinct from other API identifiers.")
     find_preset(result, document["selected_preset"])
     return result
 
@@ -138,7 +152,7 @@ def save_document(path, document):
 def export_presets(document):
     """Portable backup of every saved preset. Shared launcher paths and ports stay behind."""
     return {"format": EXPORT_FORMAT, "version": 1,
-            "presets": [{"name": preset["name"], "settings": deepcopy(preset["settings"])}
+            "presets": [{k:deepcopy(v) for k,v in preset.items() if k!="id"}
                         for preset in document["presets"]]}
 
 
@@ -169,7 +183,7 @@ def import_presets(document, request):
         raise ValueError(f"Importing {len(incoming)} presets would exceed the limit of {MAX_PRESETS}.")
     names = {preset["name"].casefold() for preset in result["presets"]}
     for item in incoming:
-        if not isinstance(item, dict) or set(item) != {"name", "settings"}:
+        if not isinstance(item, dict) or set(item)-{"prompt"} != {"name", "settings"}:
             raise ValueError("Invalid preset in the backup file.")
         name = validate_name(item["name"])
         if not isinstance(item["settings"], dict):
@@ -181,7 +195,10 @@ def import_presets(document, request):
             raise ValueError(f'Preset "{name}": {exc}') from exc
         name = unique_name(name, names)
         names.add(name.casefold())
+        if any(p["settings"]["served_model_name"]==values["served_model_name"] for p in result["presets"]):
+            values["served_model_name"]="template-"+uuid.uuid4().hex[:16]
         result["presets"].append({"id": uuid.uuid4().hex, "name": name,
+                                  **({"prompt":checked_prompt(item["prompt"])} if "prompt" in item else {}),
                                   "settings": {key: value for key, value in values.items()
                                                if key not in LAUNCHER_FIELDS}})
     result["revision"] += 1
@@ -190,7 +207,7 @@ def import_presets(document, request):
 
 def change_preset(document, request):
     """Return a validated copy. The caller persists it before replacing live state."""
-    if not isinstance(request, dict) or set(request) - {"action", "id", "name", "settings", "revision"}:
+    if not isinstance(request, dict) or set(request) - {"action", "id", "name", "settings", "revision", "prompt"}:
         raise ValueError("Invalid preset request.")
     if type(request.get("revision")) is not int or request["revision"] != document["revision"]:
         raise ValueError("Presets changed in another tab. Reload before saving.")
@@ -203,6 +220,7 @@ def change_preset(document, request):
         preset = find_preset(result, request.get("id"))
     if action in ("save", "create"):
         values = validate_settings(request.get("settings"))
+        if "prompt" in request:preset["prompt"]=checked_prompt(request["prompt"])
         # Every saved profile is independently addressable by OpenCode.
         api = values["served_model_name"]
         occupied = {p["settings"]["served_model_name"] for p in result["presets"]
@@ -210,9 +228,12 @@ def change_preset(document, request):
         if api in occupied:
             if action != "create":
                 raise ValueError("Scegli un nome API diverso per ogni preset.")
-            values["served_model_name"] = api + "-" + preset["id"][:12]
+            values["served_model_name"] = "template-" + preset["id"][:16]
+            values["cache_disk_dir"] = str(Path(values["cache_disk_dir"]).parent / preset["id"])
         result["launcher"] = {key: values[key] for key in LAUNCHER_FIELDS}
         preset["settings"] = {key: value for key, value in values.items() if key not in LAUNCHER_FIELDS}
+        result["selected_preset"] = preset["id"]
+    elif action == "select":
         result["selected_preset"] = preset["id"]
     elif action == "rename":
         preset["name"] = validate_name(request.get("name"))
