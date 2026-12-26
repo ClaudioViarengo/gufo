@@ -145,6 +145,8 @@ def mount(app,manager,config_path,exit_event):
     def run():
         payload=request.get_json()
         if not isinstance(payload,dict) or type(payload.get('target'))!=int:raise ValueError('Finestra non valida.')
+        if getattr(manager,'x3_requests',lambda:0)() or (manager.snapshot().get('metrics') or {}).get('requests_processing'):
+            raise ValueError('Attendi la fine della generazione.')
         job.start(payload['target'])
         return jsonify(ok=True)
     @app.post('/api/performance/cancel')

@@ -43,7 +43,7 @@ export function createPerformance({state,values,apply,hybrid,setView}){
    }
  }
  buttons.forEach((b,i)=>b.onclick=()=>select(i));
- el("config").onclick=()=>{setView("launcher");$("tuning").open=true;el("size").focus()};
+ el("config").onclick=()=>{setView("server");$("tuning").open=true;el("size").focus()};
  el("results-link").onclick=()=>{setView("performance");select(1);buttons[1].focus()};
  function render(){
    if(!data)return;
@@ -210,7 +210,7 @@ export function createPerformance({state,values,apply,hybrid,setView}){
    const tab=["monitor","benchmarks","diagnostics","npu","api"].indexOf(initial.get("tab"));
    if(tab>=0)select(tab);
  }
- return {show(on){
+ return {diagnostics:()=>select(2),benchmarks:()=>select(1),show(on){
    visible=on;
    if(!visible)activity(false);
    if(on){select(index);refresh()}

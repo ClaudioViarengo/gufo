@@ -25,7 +25,12 @@ with tempfile.TemporaryDirectory() as tmp:
     page=client.get('/').text
     token=re.search('name="gufo-token" content="([^"]+)"',page)[1]
     headers={'X-Gufo-Token':token}
-    assert 'Stop all' in page and 'Unload model only' in page
+    assert 'Stop model' in page and 'Stop server' in page and 'Stop all' not in page
+    assert 'id="server-view"' in page and 'id="shutdown-server"' in page
+    launcher=page.split('id="launcher-view"',1)[1].split('id="server-view"',1)[0]
+    for name in ['x3-project-options','evo-idle','tb-mode','api-options','tuning']:
+        assert f'id="{name}"' in page and f'id="{name}"' not in launcher
+    assert 'id="template-prompt"' in launcher
     assert client.post('/api/stop',json={'scope':'all'}).status_code==403
     assert client.post('/api/stop',json={},headers=headers).status_code==200
     assert not event.is_set() and not flag.exists()

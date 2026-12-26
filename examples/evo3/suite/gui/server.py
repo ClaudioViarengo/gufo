@@ -109,6 +109,7 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
                 if request.headers.get('X-Gufo-Templates')!='1':item.pop('prompt',None)
                 if 'document' in payload:
                     model=item['settings']['model']
+                    item['available']=Path(model).is_file()
                     item['model_label']=local_models.TITLES.get(local_models.key(model),Path(model).stem or item['name'])
             response.set_data(json.dumps(payload))
         response.headers["Cache-Control"] = "no-store"
@@ -536,6 +537,12 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
     def exit_launcher():
         nonlocal shutting_down
         with action_lock:
+            configure_lan=request.path=="/api/exit" and request.get_json(silent=True)=={"configure_lan":True}
+            if configure_lan:
+                if request.remote_addr not in ("127.0.0.1","::1"):abort(403,"Local only")
+                if _server_is_active() or app.config.get("INSTALLING") or getattr(manager,"x3_requests",lambda:0)():
+                    abort(409,"Stop the model and wait for pending jobs before configuring LAN.")
+                app.config["CONFIGURE_LAN"]=True
             setup_mgr.cancel()
             ext_manager.cancel()
             stopped = manager.stop()

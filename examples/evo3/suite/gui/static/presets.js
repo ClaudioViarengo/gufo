@@ -54,6 +54,7 @@ export function createPresets(initial, form, action, onChange, devices) {
     if (renderedRevision !== document.revision || activeGroup!==group) {
       const byModel=new Map();
       for(const row of document.presets){
+        if(row.available===false && row.id!==selectedId)continue;
         const id=modelKey(row);
         if(!byModel.has(id))byModel.set(id,row);
       }
@@ -213,5 +214,5 @@ export function createPresets(initial, form, action, onChange, devices) {
     }
   }
 
-  return { get id() { return selectedId; }, dirty, render, acceptContext, save, choose, model:()=>savedValues().served_model_name };
+  return { get id() { return selectedId; }, dirty, render, acceptContext, save, choose, available:()=>selected().available!==false&&!!selected().settings.model, model:()=>savedValues().served_model_name };
 }

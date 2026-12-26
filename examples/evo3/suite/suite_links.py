@@ -1,6 +1,7 @@
 """Configuration generated locally. No credentials or machine paths are shipped."""
 import os,sys,json,hashlib,shutil,subprocess,re,tempfile,threading,time
 import model_library as ml
+import transfers, library_manager as lib
 from pathlib import Path
 from types import SimpleNamespace
 from flask import request,jsonify
@@ -13,7 +14,7 @@ DESKTOP=Path(os.environ['LOCALAPPDATA'])/'Programs/ai.opencode.desktop/opencode-
 X2=Path(os.environ['LOCALAPPDATA'])/'Gufo-EVO-X2'
 PROJECTS=HOME/'Documents/OpenCode'
 BANK=ROOT/'Banco'/'Studio'
-BUNDLE_VERSION='3.0.0-rc.9'
+BUNDLE_VERSION='3.0.0-rc.10'
 
 def bank_file():
     if PORTABLE:return BANK/'studio.py'
@@ -179,41 +180,50 @@ def embedding():
         if file.exists():raise ValueError('Different local file preserved: '+name)
         file.parent.mkdir(exist_ok=True,parents=True)
         if shutil.disk_usage(file.parent).free<item['size']+100000000:raise OSError('Not enough space for NPU search')
-        tmp=file.with_name(file.name+'.'+os.urandom(6).hex()+'.part')
-        try:
-            if valid(cache/name):shutil.copyfile(cache/name,tmp)
-            else:
-                req=urllib.request.Request('https://huggingface.co/'+owner+'/resolve/'+rev+'/'+name)
-                token=os.environ.get('HF_TOKEN')
-                if token:req.add_unredirected_header('Authorization','Bearer '+token)
-                try:
-                    with urllib.request.urlopen(req,timeout=60) as response,tmp.open('xb') as f:
-                        if not response.url.startswith('https://'):raise ValueError('HTTPS required')
-                        shutil.copyfileobj(response,f,1024*1024)
-                except urllib.error.HTTPError as err:
-                    raise ValueError('EmbeddingGemma 2 · Hugging Face HTTP '+str(err.code)+'. Check model access and retry.') from None
-            if not valid(tmp):raise ValueError('Embedding file verification failed: '+name)
-            tmp.rename(file)
-        finally:tmp.unlink(missing_ok=True)
+        tmp=file.with_name(file.name+'.part')
+        if not tmp.exists() and valid(cache/name):shutil.copyfile(cache/name,tmp)
+        else:
+            url='https://huggingface.co/'+owner+'/resolve/'+rev+'/'+name
+            transfers.download(url,tmp,item['size'],os.environ.get('HF_TOKEN'))
+        if not valid(tmp):
+            tmp.rename(tmp.with_name(tmp.name+'.bad-'+os.urandom(4).hex()))
+            raise ValueError('Embedding file verification failed: '+name)
+        tmp.rename(file)
 
 def attach(gui,namespace,manager):
     app=SimpleNamespace(**namespace)
     lock=threading.Lock()
     progress={'busy':False,'error':'','last':''}
     catalog=json.loads((ROOT/'catalog.json').read_bytes()) if PORTABLE else {}
+    progress.update(current='',paused='',checking=False)
+    checks=ROOT/'cache'/'library-updates.json'
+    def check_updates():
+        try:
+            result=lib.updates(catalog,BUNDLE_VERSION)
+            atomic(checks,json.dumps(result))
+        finally:
+            with lock:progress['checking']=False
     def execute(action):
         status=''
         try:
             if action=='embedding':
                 embedding()
+            elif action.startswith('remove:'):
+                key=action.split(':',1)[1]
+                lib.remove(ROOT,app.presets.load_document(app.settings_file),key,catalog[key])
+                discover(app.settings_file)
             elif action in catalog:
                 import select_model
-                select_model.install(action)
+                import prepare_models
+                try:select_model.install(action)
+                finally:prepare_models.cache=prepare_models.library/'sources'
             elif action=='scan':
                 discover(app.settings_file)
             if action!='embedding':
                 gui.config['RELOAD_CATALOG']()
                 sync_provider(app)
+        except transfers.Paused:
+            with lock:progress['paused']=action
         except Exception as exc:
             status=str(exc)[:280]
         finally:
@@ -221,7 +231,7 @@ def attach(gui,namespace,manager):
                 gui.config['INSTALLING']=False
                 progress.update(busy=False,error=status,last=action,current='')
     if PORTABLE and os.environ.pop('GUFO_INSTALL_NPU','')=='1':
-        progress['busy']=True
+        progress.update(busy=True,current='embedding')
         threading.Thread(target=execute,args=('embedding',),daemon=True).start()
     @gui.get('/api/suite')
     def info():
@@ -230,30 +240,47 @@ def attach(gui,namespace,manager):
         doc=app.presets.load_document(app.settings_file)
         saved={p['settings']['served_model_name']:p for p in doc['presets'] if Path(p['settings']['model']).is_file()}
         items=[]
+        snapshot=manager.snapshot()
+        history=lib.read(ROOT/'performance-results.json',[])
         for key,item in catalog.items():
             row=saved.get(item['model'])
             v=row['settings'] if row else {}
             draft=any('-DFlash2-' in f['url'] for f in item['files'])
-            items.append(dict(key=key,name=item['name'],vision=item['vision'],draft=draft,
+            detail=lib.describe(ROOT,doc,key,item,history)
+            items.append(dict(**detail,key=key,name=item['name'],vision=item['vision'],draft=draft,
                 conversion=bool(item['recipe']),size=sum(f['size'] for f in item['files']),
                 id=row['id'] if row else None,ready=bool(row and (not item['vision'] or app.hybrid.accepts_images(v))
                 and (not draft or Path(v.get('dflash_model','')).is_file()))))
+        pair=lib.read(ROOT/'Gufo-pair.json',{})
+        free=lib.storage(ROOT)
         with lock:
-            download=None
-            active=catalog.get(progress.get('current'))
-            if active:
-                for asset in active['files']:
-                    filename=asset['url'].rsplit('/',1)[1]+'.part'
-                    directory='sources' if active['recipe'] else progress['current']
-                    try:size=(ROOT/'models'/directory/filename).stat().st_size
-                    except OSError:continue
-                    download=dict(bytes=size,total=asset['size'])
-                    break
-            return jsonify(**progress,download=download,items=items,idle=manager.snapshot()['state']=='stopped',bench=bool(path and path.is_file()),desktop=DESKTOP.is_file(),
-               release=PORTABLE,embedding=semantic.checkpoint_ready(),models=len({v['settings']['model'] for v in saved.values()}))
+            return jsonify(**progress,download=transfers.status(),items=items,
+                idle=snapshot['state']=='stopped',running=snapshot.get('model_name') if snapshot.get('pid') else None,
+                measuring=bool(getattr(manager,'x3_bench',lambda:False)()),
+                storage=free,updates=lib.read(checks,{}),version=BUNDLE_VERSION,
+                lan=dict(host=pair.get('host',''),port=18443,online=bool(gui.config.get('LAN_ONLINE'))),
+                bench=bool(path and path.is_file()),desktop=DESKTOP.is_file(),
+                release=PORTABLE,embedding=semantic.checkpoint_ready(),models=len({v['settings']['model'] for v in saved.values()}))
     @gui.post('/api/suite')
     def launch():
-        action=(request.get_json() or {}).get('action')
+        data=request.get_json() or {}
+        action=data.get('action')
+        if not isinstance(action,str):return jsonify(error='Invalid action'),400
+        if action=='pause':
+            transfers.pause()
+            return jsonify(ok=True)
+        if action=='updates':
+            with lock:
+                if progress['checking']:return jsonify(error='Already checking'),409
+                progress['checking']=True
+                threading.Thread(target=check_updates,daemon=True).start()
+            return jsonify(ok=True)
+        if action=='remove':
+            key=data.get('key')
+            if not isinstance(key,str) or key not in catalog or data.get('confirmed')!=key:
+                return jsonify(error='Confirm model removal'),400
+            action='remove:'+key
+        elif action.startswith('remove:'):return jsonify(error='Invalid action'),400
         if action=='bank':
             path=bank_file()
             if not path or not path.is_file():return jsonify(error='Test bench unavailable'),404
@@ -267,12 +294,12 @@ def attach(gui,namespace,manager):
             subprocess.Popen([DESKTOP],cwd=DESKTOP.parent,env=env)
         elif PORTABLE and action=='models':
             os.startfile(ROOT/'models')
-        elif PORTABLE and (action in catalog or action in ('scan','embedding')):
+        elif PORTABLE and (action in catalog or action.startswith('remove:') or action in ('scan','embedding')):
             if manager.snapshot()['state']!='stopped':return jsonify(error='Stop the model before updating the catalog.'),409
             with lock:
                 if progress['busy']:return jsonify(error='Already running.'),409
                 if not gui.config['RESERVE_CATALOG']():return jsonify(error='Unload the model first.'),409
-                progress.update(busy=True,error='',last='',current=action)
+                progress.update(busy=True,error='',last='',current=action,paused='')
                 threading.Thread(target=execute,args=(action,),daemon=True).start()
         else:return jsonify(error='Unavailable'),404
         return jsonify(ok=True)

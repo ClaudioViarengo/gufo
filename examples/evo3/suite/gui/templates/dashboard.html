@@ -1,7 +1,23 @@
 <section id="models-view" hidden>
   <div class="lib-head"><h1 id="library-title" class="dash-heading"></h1><button type="button" id="lib-scan"></button></div>
+  <div class="disk-strip" id="lib-space"></div>
   <p id="library-intro" class="dash-intro"></p>
-  <p id="lib-status" role="status"></p>
+  <div class="lib-head"><p id="lib-status" role="status"></p><button id="lib-pause" hidden type="button"></button></div>
+  <progress id="lib-progress" hidden max="100" aria-label="Download"></progress>
   <div id="model-list"></div>
   <div class="lib-head npu-line"><div><strong>EmbeddingGemma 2</strong><small id="lib-search"></small></div><button type="button" id="lib-embedding"></button></div>
+</section>
+<section id="lan-view" hidden>
+  <h1 class="dash-heading" id="lan-title"></h1>
+  <div class="disk-strip" id="lan-info"></div>
+  <article class="server-sheet"><h2 id="lan-heading"></h2><p id="lan-how"></p><code>%LOCALAPPDATA%\Gufo Suite\Server.cmd</code>
+    <p id="lan-privacy"></p><button type="button" id="lan-configure" class="primary"></button> <button type="button" id="lan-copy"></button>
+  </article>
+</section>
+<section id="updates-view" hidden>
+  <div class="lib-head"><h1 id="updates-title" class="dash-heading"></h1><button type="button" id="lib-check" class="primary"></button></div>
+  <p class="dash-intro" id="update-explainer"></p>
+  <p id="update-status" role="status"></p>
+  <div id="update-list" class="server-sheet"></div>
+  <p><a id="lib-releases" target="_blank" rel="noopener noreferrer" href="https://github.com/ClaudioViarengo/gufo/releases">GitHub Releases ↗</a></p>
 </section>

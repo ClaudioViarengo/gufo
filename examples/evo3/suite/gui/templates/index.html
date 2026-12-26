@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/style.css?v=evo2">
   <link rel="stylesheet" href="/static/performance.css?v=release1">
   
-  <script src="/static/app.js?v=release1" type="module"></script>
+  <script src="/static/app.js?v=stop-split" type="module"></script>
   <link rel="stylesheet" href="/static/dashboard.css">
   
   
@@ -22,7 +22,6 @@
       <a class="brand" href="/"><img src="/logo.jpg" alt="Gufo owl" data-i18n-alt="Gufo owl"><span>gufo <small>EVO-X3 HYBRID</small></span></a>
       <nav class="view-nav" aria-label="Primary views" data-i18n-aria-label="Primary views">
         <button type="button" id="nav-launcher" class="nav-tab active" aria-current="page" data-i18n="Launcher">Launcher</button>
-        <button type="button" id="nav-models" class="nav-tab" data-i18n="Models" hidden>Models</button>
         <button type="button" id="nav-performance" class="nav-tab">Performance</button>
         <button type="button" id="suite-bank" class="nav-tab" data-i18n="Test bench" hidden>Test bench</button>
         <button type="button" id="suite-opencode" class="nav-tab" hidden>OpenCode</button>
@@ -37,7 +36,11 @@
         <svg class="moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.3 15.6A8.9 8.9 0 0 1 8.4 3.7a8.9 8.9 0 1 0 11.9 11.9Z"/></svg>
         <svg class="sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.4"/><path d="M11 1.3a1 1 0 0 1 2 0v2.2a1 1 0 0 1-2 0Zm0 17a1 1 0 0 1 2 0v2.2a1 1 0 0 1-2 0ZM2.3 11a1 1 0 0 1 2.2 0v.1a1 1 0 0 1-2.2 0Zm17.2 0a1 1 0 0 1 2.2 0v.1a1 1 0 0 1-2.2 0ZM4.9 3.5a1 1 0 0 1 1.4 1.4l-1.5 1.5a1 1 0 0 1-1.4-1.4Zm13.3 13.3a1 1 0 0 1 1.4 1.4l-1.5 1.5a1 1 0 0 1-1.4-1.4ZM20.5 3.5a1 1 0 0 1 0 1.4l-1.5 1.5a1 1 0 1 1-1.4-1.4l1.5-1.5a1 1 0 0 1 1.4 0ZM7.2 16.8a1 1 0 0 1 0 1.4l-1.5 1.5a1 1 0 0 1-1.4-1.4l1.5-1.5a1 1 0 0 1 1.4 0Z"/></svg>
       </button>
-      <button type="button" id="exit-button" class="quiet" data-i18n="Exit" data-i18n-title="Close server and launcher" title="Close server and launcher">Exit</button>
+      <button type="button" id="nav-server" data-i18n="Server settings">Server settings</button>
+      <button type="button" id="nav-models" hidden>Models</button>
+      <button type="button" id="nav-lan" hidden>LAN</button>
+      <button type="button" id="nav-updates" hidden>Updates</button>
+      <button type="button" id="exit-button" class="quiet" data-i18n="Stop server" data-i18n-title="Close server and launcher" title="Close server and launcher">Stop server</button>
     </div>
   </header>
   <div id="running-bar" role="status" aria-live="polite">
@@ -66,8 +69,7 @@
       <div class="config-row"><div><label for="x3-mode" data-i18n="NPU workload">NPU workload</label><small class="field-status" id="x3-mode-state"></small></div>
         <select id="x3-mode" disabled aria-describedby="x3-mode-state"><option data-i18n="Checking…">Checking…</option></select></div>
       <div class="config-row"><div><label for="speculative" data-i18n="Speculative decoding">Speculative decoding</label><small id="draft-state" class="field-status"></small></div><select id="speculative" name="speculative"></select></div>
-      <div class="config-row" id="tb-row" hidden><label for="tb-mode" data-i18n="Turbo Brilliance">Turbo Brilliance</label><select id="tb-mode"></select></div>
-      <div class="config-row" id="vision-timer"><label for="evo-idle" data-i18n="Vision idle timeout">Vision idle timeout</label><div class="unit-field"><input id="evo-idle" form="service-settings" type="number" min="5" max="3600" step="1" disabled><span>s</span></div></div>
+
     </div>
     <div id="device-feedback" class="hint" role="status"></div>
   </section>
@@ -97,8 +99,8 @@
 <details class="fold" ><summary><span  data-i18n="Memory and cache">Memory and cache</span></summary><div class="fold-body"><div class="field-grid"><div><label for="cache_ram_gib" data-i18n="RAM cache (GiB)">RAM cache (GiB)</label><input id="cache_ram_gib" name="cache_ram_gib" type="number" min="0" max="65536" step="1" required><small class="hint" data-i18n="0 for automatic sizing">0 for automatic sizing</small></div><div><label for="sessions" data-i18n="Sessions">Sessions</label><input id="sessions" name="sessions" type="number" min="1" max="64" step="1" required></div></div><label class="check-label"><input id="cache_ram_off" name="cache_ram_off" type="checkbox"><span  data-i18n="Disable RAM cache">Disable RAM cache</span></label><label class="check-label"><input id="cache_disk" name="cache_disk" type="checkbox"> <span class="i18n-text" data-i18n="Enable disk continuation cache">Enable disk continuation cache</span></label>
         
         <fieldset id="disk-cache-options"><legend data-i18n="Disk cache settings">Disk cache settings</legend>
-          <label for="cache_disk_dir" data-i18n="Cache folder">Cache folder</label>
-          <div class="path-row"><input id="cache_disk_dir" name="cache_disk_dir" type="text" spellcheck="false" required><button type="button" data-browse="cache_disk_dir" data-kind="folder" aria-label="Choose disk cache folder" data-i18n-aria-label="Choose disk cache folder" title="Choose disk cache folder" data-i18n-title="Choose disk cache folder"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
+          <label hidden for="cache_disk_dir" data-i18n="Cache folder">Cache folder</label>
+          <div class="path-row" hidden><input id="cache_disk_dir" name="cache_disk_dir" type="text" spellcheck="false" required><button type="button" data-browse="cache_disk_dir" data-kind="folder" aria-label="Choose disk cache folder" data-i18n-aria-label="Choose disk cache folder" title="Choose disk cache folder" data-i18n-title="Choose disk cache folder"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2"/><path d="M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1z"/></svg></button></div>
           
           <div class="field-grid">
             <div><label for="cache_disk_gib" data-i18n="Disk limit (GiB)">Disk limit (GiB)</label><input id="cache_disk_gib" name="cache_disk_gib" type="number" min="1" max="65536" step="1" required></div>
@@ -157,9 +159,7 @@
             <div id="extension-options-list"></div>
           </div>
 </div></details>
-<details class="fold" id="api-options"><summary><span  data-i18n="API connection">API connection</span></summary><div class="fold-body"><div class="field-grid"><div><label for="host" data-i18n="Bind address">Bind address</label><input id="host" name="host" type="text" placeholder="127.0.0.1" required></div><div><label for="port" data-i18n="API port">API port</label><input id="port" name="port" type="number" min="1" max="65535" step="1" required></div></div><div><label for="served_model_name" data-i18n="API model name">API model name</label><input id="served_model_name" readonly name="served_model_name" type="text" required></div>
-<div class="connection"><span data-i18n="OpenCode gateway">OpenCode gateway</span><code id="gateway-url">http://127.0.0.1:18090/v1</code><button type="button" id="copy-gateway" class="quiet" data-i18n="Copy">Copy</button></div>
-<div class="connection"><span data-i18n="Engine endpoint">Engine endpoint</span><code id="api-url"></code><button type="button" id="copy-url" class="quiet" data-i18n="Copy">Copy</button></div></div></details>
+<div hidden><div><label for="served_model_name" data-i18n="API model name">API model name</label><input id="served_model_name" readonly name="served_model_name" type="text" required></div></div>
       <details class="fold adapters-card" id="text-adapters-card"
                data-kinds='{{ adapter_kinds|tojson }}' data-inactive-flag="{{ inactive_flag }}">
         <summary><span class="i18n-text" data-i18n="Text adapters">Text adapters</span> <span id="adapters-summary" class="adapters-summary">Off</span><span id="adapters-warning" class="adapters-summary-warning" hidden></span><span id="adapters-capability-warning" class="adapters-summary-warning" hidden></span></summary>
@@ -173,13 +173,35 @@
 </div>
   <div class="server-controls">
     <span id="status" role="status" class="status stopped" data-i18n="Checking…">Checking…</span>
-    <button type="button" id="stop-button" class="stop" disabled><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor"/></svg><span data-i18n="Stop all">Stop all</span></button>
+    <button type="button" id="stop-button" class="stop" disabled><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor"/></svg><span data-i18n="Stop model">Stop model</span></button>
     <button type="submit" id="start-button" class="primary" disabled><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><path d="M3 1.5v13L14 8z" fill="currentColor"/></svg><span data-i18n="Start server">Start server</span></button>
   </div>
 </form>
-<form id="service-settings" hidden></form>
-{% include "hybrid.html" %}
-{% include "tuning.html" %}
+
+
+
+</div>
+    <section id="server-view" hidden>
+      <div class="lib-head"><h1 class="dash-heading" data-i18n="Server settings">Server settings</h1>
+        <button type="button" class="lib-remove" id="shutdown-server" data-i18n="Stop server">Stop server</button>
+      </div>
+      <div class="settings-split server-panels">
+        <form class="server-sheet" id="service-settings">
+          <h2 data-i18n="Shared settings">Shared settings</h2>
+      <div class="config-row" id="tb-row"><label for="tb-mode" data-i18n="Turbo Brilliance">Turbo Brilliance</label><select id="tb-mode"></select></div>
+      <div class="config-row" id="vision-timer"><label for="evo-idle" data-i18n="Vision idle timeout">Vision idle timeout</label><div class="unit-field"><input id="evo-idle" form="service-settings" type="number" min="5" max="3600" step="1" disabled><span>s</span></div></div>
+          <div class="lib-head"><button type="submit" class="primary" id="save-service" data-i18n="Save server settings">Save server settings</button>
+          <span id="service-note" role="status"></span></div>
+        </form>
+        <div class="server-sheet">
+<details class="fold" id="api-options" open><summary><span  data-i18n="API connection">API connection</span></summary><div class="fold-body"><div class="field-grid"><div><label for="host" data-i18n="Bind address">Bind address</label><input id="host" readonly name="host" type="text" placeholder="127.0.0.1" required></div><div><label for="port" data-i18n="API port">API port</label><input id="port" readonly name="port" type="number" min="1" max="65535" step="1" required></div></div>
+<div class="connection"><span data-i18n="OpenCode gateway">OpenCode gateway</span><code id="gateway-url">http://127.0.0.1:18090/v1</code><button type="button" id="copy-gateway" class="quiet" data-i18n="Copy">Copy</button></div>
+<div class="connection"><span data-i18n="Engine endpoint">Engine endpoint</span><code id="api-url"></code><button type="button" id="copy-url" class="quiet" data-i18n="Copy">Copy</button></div></div></details>
+
+        </div>
+      </div>
+      {% include "hybrid.html" %}
+      {% include "tuning.html" %}
       <section id="live-adapters" class="live-adapters" hidden aria-labelledby="live-adapters-heading">
         <div class="live-adapters-head"><h3 id="live-adapters-heading" data-i18n="Active adapters">Active adapters</h3></div>
         <p class="hint" data-i18n="Apply replaces all live defaults for future requests. Saved presets, the next launch and the command preview are unchanged.">Apply replaces all live defaults for future requests. Saved presets, the next launch and the command preview are unchanged.</p>
@@ -191,8 +213,12 @@
         </div>
         <p id="live-adapters-status" class="hint" role="status"></p>
       </section>
-
-</div>
+      <div class="lib-head server-links">
+        <button id="server-diagnostics" type="button" data-i18n="Diagnostics">Diagnostics</button>
+        <button id="server-lan" hidden type="button">LAN</button>
+        <button id="server-updates" hidden type="button" data-i18n="Updates">Updates</button>
+      </div>
+    </section>
     {% include "performance.html" %}
     {% include "setup-view.html" %}
     

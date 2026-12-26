@@ -519,7 +519,7 @@ if __name__ == '__main__':
             time.sleep(1)
         sys.exit(0)
     if ps.listening(18090):
-        raise SystemExit('Gufo is still running on port 18090. Click Stop all or Exit, wait a few seconds and retry.')
+        raise SystemExit('Gufo is still running on port 18090. Choose Server > Stop server, wait a few seconds and retry.')
     for folder in ('cache', 'rollback', 'opencode'):
         (ROOT / folder).mkdir(exist_ok=True)
     if not ps.OPTIONS.exists():

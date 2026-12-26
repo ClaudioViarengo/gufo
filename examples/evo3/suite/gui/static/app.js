@@ -16,6 +16,31 @@ import {createHybrid} from "./hybrid.js";
 let performanceView,devices,dashboard;
 initLanguage();
 
+// Also handle the previous launcher template cached by an already running server.
+$("unload-model")?.remove();
+text($("stop-button").querySelector("span"),"Stop model");
+const serverMenu=document.createElement("details");
+serverMenu.id="server-menu";
+const serverToggle=document.createElement("summary");
+serverToggle.textContent="Server";
+const serverItems=document.createElement("div");
+serverItems.className="menu-items";
+const shutdown=$("exit-button");
+text(shutdown,"Stop server");
+shutdown.before(serverMenu);
+for(const id of ["nav-server","nav-models","nav-lan","nav-updates"]){
+  const item=$(id);
+  if(item)serverItems.append(item);
+}
+serverItems.append(shutdown);
+serverMenu.append(serverToggle,serverItems);
+document.addEventListener("click",event=>{
+  if(!serverMenu.contains(event.target))serverMenu.open=false;
+});
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&serverMenu.open){serverMenu.open=false;serverToggle.focus()}
+});
+
 let form, presets, extensionsDialog, setupView, defaultSettings, busy = false, closed = false;
 let currentView = "launcher", executableExists = true;
 let previewTimer, previewVersion = 0, copiedTimer;
@@ -30,7 +55,7 @@ function isServerActive() {
 
 function setView(view) {
   currentView = view;
-  for (const key of ["launcher","performance","setup","models"]) {
+  for (const key of ["launcher","performance","setup","server","models","lan","updates"]) {
     const button = $("nav-"+key);
     $(key+"-view").hidden = view !== key;
     button.classList.toggle("active",view === key);
@@ -74,13 +99,12 @@ function updateControls() {
   const setupRunning = Boolean(setupView?.isRunning());
   $("settings-form").inert = !form || busy || closed;
   $("clear-settings").disabled = !form || busy || closed;
-  $("start-button").disabled = !form || busy || active || setupRunning || closed;
-  $("stop-button").disabled = busy || closed;
-  $("unload-model").disabled = busy || !active || state.state === "stopping" || closed;
+  $("start-button").disabled = !form || !presets?.available() || busy || active || setupRunning || closed;
+  $("stop-button").disabled = busy || !active || state.state === "stopping" || closed;
   $("start-button").hidden=active;
   $("save-button").disabled=!presets||busy||closed||!presets.dirty();
   text($("start-button").querySelector("span"),presets?.dirty()?"Save and start":"Start server");
-  $("exit-button").disabled = busy || closed;
+  $("shutdown-server").disabled=$("exit-button").disabled = busy || closed;
   if (state.state === "ready") presets?.acceptContext(state.running?.context_update);
   presets?.render();
   extensionsDialog?.syncServerState();
@@ -92,7 +116,7 @@ function updateControls() {
   const other=active&&state.running&&presets&&presets.id!==state.running.preset_id;
   const changed=active&&state.running&&form&&!sameSettings(form.values(),state.running.settings);
   note.hidden=!other&&!changed;
-  if(other)text(note,"Running {name}. Choose Unload model only in the preset menu to switch models.",{name:state.running.preset_name});
+  if(other)text(note,"Running {name}. Choose Stop model to switch models.",{name:state.running.preset_name});
   else if(changed){
     const liveContext=state.props?.default_generation_settings?.n_ctx??state.running.settings.context;
     if(liveContext && liveContext!==form.values().context)text(note,"Current context · {count} tokens. Changes apply at the next start.",{count:liveContext.toLocaleString(document.documentElement.lang)});
@@ -174,10 +198,15 @@ $("clear-settings").addEventListener("click", () => {
   notice("Fields reset. Save to keep the changes.", true);
 });
 
-$("unload-model").addEventListener("click", () => action(async () => {
+$("stop-button").addEventListener("click", () => action(async () => {
   if (await confirmBusyAction(runtime.state, "stop")) runtime.render(await api("stop", {}));
 }));
-function stopAll() { return action(async () => {
+function stopServer() { return action(async () => {
+  serverMenu.open=false;
+  serverToggle.focus();
+  const metrics=runtime.state.metrics||{};
+  const processing=runtime.state.state==="ready"&&(metrics.requests_processing>0||metrics.requests_deferred>0);
+  if(!processing&&!confirm(t("Stop the server, model, NPU search and dashboard? Remote clients will disconnect.")))return;
   if (setupView?.isRunning()) {
     const choice = await ask($("setup-cancel-dialog"));
     if (choice !== "confirm") return;
@@ -189,8 +218,15 @@ function stopAll() { return action(async () => {
   runtime.close();
   notice("Launcher closed.", true);
 }); }
-$("stop-button").addEventListener("click", stopAll);
-$("exit-button").addEventListener("click", stopAll);
+shutdown.addEventListener("click",stopServer);
+$("shutdown-server").onclick=stopServer;
+$("nav-server").onclick=()=>{serverMenu.open=false;setView("server")};
+$("server-diagnostics").onclick=()=>{setView("performance");performanceView.diagnostics()};
+for(const key of ["lan","updates"]){
+ const item=$("server-"+key);
+ item.hidden=document.querySelector('meta[name="gufo-token"]').content==="lan";
+ item.onclick=()=>setView(key);
+}
 $("nav-launcher")?.addEventListener("click", () => setView("launcher"));
 $("nav-setup")?.addEventListener("click", () => setView("setup"));
 $("install-banner-button")?.addEventListener("click", () => setView("setup"));
@@ -226,13 +262,14 @@ updateControls();
     performanceView = createPerformance({
       state: () => runtime.state, values: () => form.values(), hybrid:()=>devices.state, setView,
       apply(patch) {
+        setView("launcher");
         form.apply({...form.values(), ...patch});
         edited();
         setView("launcher");
         notice("Modifiche pronte. Salva il preset e riavvia il modello.",true);
       }
     });
-    dashboard=createDashboard(setView,presets);
+    dashboard=createDashboard(setView,presets,()=>{setView("performance");performanceView.benchmarks()});
     $("nav-performance").onclick = () => setView("performance");
     const menu=$("preset-menu");
     document.addEventListener("click",e=>{if(!menu.contains(e.target)||e.target.closest(".menu-items button"))menu.open=false});
@@ -254,7 +291,7 @@ updateControls();
       onStateChange: () => {
         updateInstallBanner();
         updateSetupPill();
-        $("start-button").disabled = !form || busy || isServerActive() || Boolean(setupView?.isRunning()) || closed;
+        $("start-button").disabled = !form || !presets?.available() || busy || isServerActive() || Boolean(setupView?.isRunning()) || closed;
         extensionsDialog?.syncServerState();
       },
       onGoToLauncher: () => setView("launcher"),
@@ -280,8 +317,8 @@ updateControls();
     if (result.warning) notice("{detail} Defaults are shown; your saved file has not been changed.", false, { detail: result.warning });
     const params = new URLSearchParams(window.location.search);
     const target=params.get("view");
-    if (["setup","performance","models"].includes(target)&&!$("nav-"+target).hidden)setView(target);
-    else if(!form.values().model&&!$("nav-models").hidden)setView("models");
+    if (["setup","performance","server","models","lan","updates"].includes(target)&&!$("nav-"+target).hidden)setView(target);
+    else if(!presets.available()&&!$("nav-models").hidden)setView("models");
     runtime.poll();
   } catch (error) { notice("Could not load settings. {detail}", false, { detail: error.message }); }
 })();

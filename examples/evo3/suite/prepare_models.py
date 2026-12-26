@@ -68,9 +68,8 @@ def fetch(item):
         if shutil.disk_usage(cache).free<size-received+128*1024**2:
             raise OSError('Insufficient disk space for '+target.name)
         print(f'Hugging Face | {target.name} | {(size-received)/1e9:.2f} GB',flush=True)
-        subprocess.run([system/'curl.exe','-fL','--progress-bar','--retry','3',
-                        '--proto','=https','--proto-redir','=https','-C','-',
-                        '-o',partial,url],check=True)
+        import transfers
+        transfers.download(url,partial,size,os.environ.get('HF_TOKEN'))
     if partial.stat().st_size!=size:
         raise ValueError('Incomplete download. Run Models.cmd again.')
     try:

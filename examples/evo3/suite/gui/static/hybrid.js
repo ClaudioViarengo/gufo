@@ -29,8 +29,7 @@ export async function createHybrid(onEdit){
  function reset(id){
    current=id;
    mode=initialMode=chosen()?.mode??"prefill";
-   idle.value=timeout.seconds;
-   turboChoices();profile.value=turbo.mode;
+
    render();
  }
  function render(){
@@ -43,9 +42,6 @@ export async function createHybrid(onEdit){
    const labels=options.map(k=>[k,t(supported[k])+(p.default_mode===k?" · "+t("Default"):"")]);
    buildOptions(workload,labels,mode);
    workload.disabled=false;
-   const vision=!!$("mmproj").value.trim()&&caps.includes("vision");
-   $("vision-timer").hidden=!vision;idle.disabled=!vision;
-   $("tb-row").hidden=!(turbo.models||[turbo.model]).some(m=>m&&canonical(m)===canonical($("model").value));
    const running=matches()&&state.chat.state==="ready",actual=state.chat.stage;
    const phases=state.chat.stages||{};
    let status="";
@@ -69,8 +65,7 @@ export async function createHybrid(onEdit){
    if(spec==="dflash2"&&(!$("dflash_model").value.trim()||!p.draft_ok))draft=t("Draft file missing");
    put($("draft-state"),draft);
    workload.title=mode==="prefill_vision"?t("Prompt and image projections on the NPU"):mode==="prefill"?t("Prompt projection on the NPU"):t(supported[mode]);
-   put($("device-feedback"),(!idle.disabled&&idle.valueAsNumber!==timeout.seconds)||
-     (!$("tb-row").hidden&&profile.value!==turbo.mode)?t("Timeout and Turbo Brilliance are shared settings."):"");
+
  }
  function search(){
   const idx=state.index,e=state.embedding;
@@ -117,20 +112,32 @@ export async function createHybrid(onEdit){
      search();render();
    }catch(e){put(el("msg"),e.message)}finally{pending=false}
  }
- function dirty(){
-   return mode!==initialMode||(!idle.disabled&&idle.valueAsNumber!==timeout.seconds)||
-     (!$("tb-row").hidden&&profile.value!==turbo.mode);
- }
+ function dirty(){return mode!==initialMode}
  async function save(id){
    serial++;
-   if(!idle.disabled&&(!idle.value || !idle.reportValidity()))throw Error(t("Set a timeout between 5 and 3600 seconds."));
    if(id!==current||mode!==initialMode){
-     state=await api('hybrid',{id,mode});current=id;initialMode=mode;
+     state=await api("hybrid",{id,mode});current=id;initialMode=mode;
    }
-   if(!idle.disabled&&idle.valueAsNumber!==timeout.seconds)timeout=await api("performance/vision",{seconds:idle.valueAsNumber});
-   if(!$("tb-row").hidden&&profile.value!==turbo.mode)turbo={...turbo,...await api("turbo",{mode:profile.value})};
    render();
  }
+ idle.disabled=false;idle.value=timeout.seconds;
+ turboChoices();profile.value=turbo.mode;
+ const shared=$("service-settings"),button=$("save-service"),message=$("service-note");
+ const modified=()=>idle.valueAsNumber!==timeout.seconds||profile.value!==turbo.mode;
+ const updateShared=()=>{button.disabled=!modified();message.textContent=""};
+ shared.oninput=shared.onchange=updateShared;
+ updateShared();
+ shared.onsubmit=async e=>{
+   e.preventDefault();button.disabled=true;
+   try{
+     if(!idle.value||!idle.reportValidity())throw Error(t("Set a timeout between 5 and 3600 seconds."));
+     if(idle.valueAsNumber!==timeout.seconds)timeout=await api("performance/vision",{seconds:idle.valueAsNumber});
+     if(profile.value!==turbo.mode)turbo={...turbo,...await api("turbo",{mode:profile.value})};
+     message.textContent=t("Changes saved.");
+   }catch(error){message.textContent=error.message}
+   finally{button.disabled=!modified()}
+ };
+ window.addEventListener("beforeunload",e=>{if(modified()){e.preventDefault();e.returnValue=""}});
  function bind(key,fn){
    el(key).addEventListener("click",async()=>{
      const button=el(key);put(el("msg"),"");button.disabled=true;
@@ -186,8 +193,7 @@ export async function createHybrid(onEdit){
  document.addEventListener("visibilitychange",refresh);
  search();reset(state.selected);setInterval(refresh,3500);
  function valid(){
-   if(idle.disabled || (idle.value && idle.checkValidity()))return true;
-   idle.reportValidity();return false;
+   return true;
  }
  return {reset,save,dirty,refresh,render,valid,get state(){return state},get current(){return current}};
 }

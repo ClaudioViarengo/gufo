@@ -131,7 +131,7 @@ def run():
                 if not to.exists() and src.suffix not in ('.py','.pyc','.cmd','.lock','.exe','.dll'):
                     to.parent.mkdir(exist_ok=True,parents=True)
                     shutil.copy2(src,to)
-            for name in ['Gufo-pair.json','lan.key','client.json','client-projects.json','launcher-coding.json','hybrid.json','progetto.json','client-api.key','turbo/mode.txt','turbo/model.txt','turbo/tbrill-model.txt']:
+            for name in ['evo2-vision.txt','performance-results.json','performance-failures.json','Gufo-pair.json','lan.key','client.json','client-projects.json','launcher-coding.json','hybrid.json','progetto.json','client-api.key','turbo/mode.txt','turbo/model.txt','turbo/tbrill-model.txt']:
                 if (backup/name).is_file():shutil.copy2(backup/name,pending/name)
         pending.rename(root)
     except Exception:

@@ -236,6 +236,7 @@ def launch(port):
             import lan
             try:network=lan.serve(manager.index,lan.catalog,local_key())
             except Exception as exc:print('LAN unavailable:',exc,flush=True)
+        app.config['LAN_ONLINE']=network is not None
         if not suite_links.PORTABLE:
             from dashboard_lan import ensure_dashboard
             ensure_dashboard()
@@ -255,6 +256,8 @@ def launch(port):
         manager.index.shutdown()
         web.task_dispatcher.shutdown()
         web.close()
+    if app.config.get('CONFIGURE_LAN'):
+        os.startfile(root/'Server.cmd')
 
 def manual_stop():
     return (root/'manual-stop.flag').exists() and (
