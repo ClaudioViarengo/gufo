@@ -1,9 +1,10 @@
 {
   "product": "gufo-evox3-suite",
-  "version": "3.0.0-rc.8",
+  "version": "3.0.0-rc.9",
   "plugins": {
     "gufo-x3-search": [
       "0236d4db43effa04daaed8fbfffb27d9f4d0ae2a9117754bdce130c2a372a816",
+      "152efe1daee375acbffcff803643c36817e0a747b2c77168e3b0d6d494ceda1e",
       "2c5275787b5a59c7cec9d6046e05a5d7b2f3afb64acb021aaa1a1679a584201b",
       "2df2af886b92f85e6cb21354f350bc36b9d17e1943edf9d661bbb5e3c5529e56",
       "3079e6d51aeb8504e608b4b2ae3fce0a0054fa6740365c7543d91d290e2d7db4",

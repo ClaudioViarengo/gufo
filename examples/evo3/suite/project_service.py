@@ -9,6 +9,7 @@ from pathlib import Path
 from time import monotonic as now
 
 import hybrid as h
+import retention
 import project_index as catalog
 from semantic import Encoder,config,checkpoint_ready,encoder_exe
 from watchdog.events import FileSystemEventHandler
@@ -147,15 +148,18 @@ class RemoteStats:
         self.counts=dict(tool=0,guard=0,prefetch=0,legacy=0,index=0,error=0)
         self.recent=deque(maxlen=32)
 
-    def record(self,client,kind,inputs,elapsed,success):
+    def record(self,client,kind,inputs,elapsed,success,project=None):
         with self.lock:
             self.counts[kind if success else "error"]+=1
-            self.recent.appendleft(dict(at=int(walltime.time()),client=client,kind=kind,
+            self.recent.appendleft(dict(project=project,at=int(walltime.time()),client=client,kind=kind,
                 inputs=inputs,ms=round(elapsed*1000),ok=success))
+
+    def forget(self,key):
+        with self.lock:self.recent=deque((r for r in self.recent if r['project']!=key),maxlen=32)
 
     def snapshot(self):
         with self.lock:
-            return dict(counts=self.counts.copy(),recent=list(self.recent))
+            return dict(counts=self.counts.copy(),recent=[{k:v for k,v in row.items() if k!='project'} for row in self.recent])
 
 
 class RetrievalStats:
@@ -204,6 +208,9 @@ class Service:
         self.encoder=encoder or Encoder()
         self.remote_until=0
         self.remote_stats=RemoteStats()
+        self.history=retention.History(self.remote_stats)
+        self.age=retention.IndexAge(h.ROOT/'cache'/'projects') if type(self) is Service else None
+        self.next_cleanup=0
         self.io=threading.Lock()
         self.hot=catalog.Vectors()
         self.lock=threading.RLock()
@@ -233,7 +240,7 @@ class Service:
             x.casefold() for x in self.prefs.get('disabled',[])}
 
     def active(self,root):
-        return not self.paused and not self.stop.is_set() and (root==self.manual or
+        return (not self.age or catalog.db_path(root).name not in self.age.blocked) and not self.paused and not self.stop.is_set() and (root==self.manual or
             (self.allowed(root) and any(p==root and expiry>now() for p,expiry in self.sessions.values())))
 
     def lease(self,data):
@@ -262,7 +269,8 @@ class Service:
             if data.get('focus') is True:self.sessions.pop(key,None)
             self.sessions[key]=(root,now()+LEASE)
             self.wake.set()
-            return dict(enabled=self.active(root) and self.allowed(root),
+            waiting=bool(self.age and catalog.db_path(root).name in self.age.blocked and not self.paused)
+            return dict(enabled=(self.active(root) or waiting) and self.allowed(root),
                         prefetch=self.prefs.get('prefetch',True))
 
     def settings(self,data):
@@ -383,6 +391,8 @@ class Service:
             return (owner==root and expiry>now() and self.active(root) and self.allowed(root)
                     and (not automatic or self.prefs.get('prefetch',True)))
         with self.lock:
+            if self.age and not self.paused and self.sessions.get(lease,(None,0))[0]==root and self.sessions[lease][1]>now() and self.allowed(root) and (not automatic or self.prefs.get('prefetch',True)):
+                self.age.touch(catalog.db_path(root))
             if not permitted():return empty
             p=self.projects.get(root)
             if p is None:self.wake.set()
@@ -439,7 +449,7 @@ class Service:
                                   hits=len(rows),project=root.name)
             self.retrieval.add(self.last_search)
             # Do not log prompts, code, queries, file names or session credentials.
-            print('Gufo retrieval',json.dumps(dict(**self.last_search,workspace=catalog.db_path(root).stem[:12])),flush=True)
+            print('Gufo retrieval',json.dumps({k:v for k,v in self.last_search.items() if k!='project'}),flush=True)
             return dict(results=rows,source=mode,cached=cached,**trace)
 
     def search(self,query,folder,lease=None,trace=None,interactive=False):
@@ -452,6 +462,7 @@ class Service:
                     if not isinstance(lease,str) or self.sessions.get(lease,(None,0))[0]!=root or self.sessions[lease][1]<=now():
                         raise ValueError('Riapri il progetto in OpenCode.')
                 if (trace is None and root not in self.projects) or not self.active(root):raise ValueError('Indicizzazione non attiva.')
+        if self.age and trace is None and root in self.projects:self.age.touch(catalog.db_path(root))
         validate()
         started=now()
         metrics=trace if trace is not None else {'faiss':0,'npu':False}
@@ -540,6 +551,17 @@ class Service:
         while not self.stop.is_set():
             delay=1
             try:
+                if self.age and now()>=self.next_cleanup:
+                    self.next_cleanup=now()+60
+                    self.history.sweep(walltime.time())
+                    with self.lock:
+                        active={catalog.db_path(p).name for p in self.projects}
+                        self.age.sweep(walltime.time(),active)
+                        if self.age.blocked.intersection(active):
+                            self.next_cleanup=0
+                            self.last_search={}
+                            if self.manual and catalog.db_path(self.manual).name in self.age.blocked:
+                                self.manual=None
                 self.reconcile()
                 if not self.projects:
                     self.bank=False

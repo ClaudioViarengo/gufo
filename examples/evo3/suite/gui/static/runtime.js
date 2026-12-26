@@ -9,6 +9,15 @@ export function createRuntime(onChange,adapters=null){
     const generating=state.state==="ready"&&state.metrics?.requests_processing>0;
     const label=generating?"Generating":({ready:"Ready",loading:"Loading",stopping:"Stopping",stopped:"Stopped",failed:"Failed",disconnected:"Disconnected"}[state.state]||"Checking…");
     text($("status"),label);
+    const active=state.pid!=null&&["loading","ready","stopping"].includes(state.state);
+    const running=active?state.running:null;
+    const bar=$("running-bar");
+    if(bar){
+      bar.dataset.live=active?"yes":"no";
+      text($("running-phase"),label);
+      rawText($("running-model"),active?(running?.model_label||state.model_name||"—"):"—");
+      rawText($("running-template"),running?.preset_name||"—");
+    }
     $("status").className="status "+state.state;
     const port=$("port").value||18080;
     const direct=state.base_url||"http://127.0.0.1:"+port;

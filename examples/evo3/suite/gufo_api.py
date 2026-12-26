@@ -1,5 +1,5 @@
 """Local OpenAI gateway. Only the GUI owns the engine subprocess."""
-import functools, hmac, http.client, json, re, threading, time
+import secrets, functools, hmac, http.client, json, re, threading, time
 from flask import Flask, Response, jsonify, request, g
 from api_activity import Activity, Tap
 from werkzeug.exceptions import HTTPException
@@ -72,6 +72,8 @@ def gateway(gui,manager,config,key,refresh):
     manager.x3_requests=lambda:active
     gui.config["CONTEXT_SAVED"]=refresh
     activity=Activity()
+    index=gui.extensions.get('x3_index')
+    if index is not None:index.history.activity=activity
     write_guard=threading.Event()
 
     # Separate loopback route. Never add write arguments to the LAN activity feed.
@@ -137,6 +139,14 @@ def gateway(gui,manager,config,key,refresh):
         # No discovery polling, workspace leases, credentials or user input in the history.
         if request.endpoint not in ('forward','load','unload','semantic_search'):return
         g.call=activity.start(request.path,request.method)
+        if request.headers.get('X-Gufo-Remote')=='1' and index is not None:
+            project=request.headers.get('X-Gufo-Project','')
+            if not re.fullmatch('[a-f0-9]{64}',project):
+                # Old clients do not identify their project. Do not retain their payload.
+                project=secrets.token_hex(32)
+                g.ephemeral=True
+            g.call.project=project
+            index.history.touch(project)
 
     @api.after_request
     def complete(response):
@@ -309,6 +319,10 @@ def gateway(gui,manager,config,key,refresh):
         except (ValueError,OSError) as exc:
             raise Problem(400,'system_prompt_error','Check system prompt or message format.') from exc
         call=g.call
+        if call.project:
+            obj.update(cache_persist=False,cache_capture=False)
+            custom=True
+        ephemeral=getattr(g,'ephemeral',False)
         call.guard=write_guard.is_set()
         s=ensure(canonical,row)
         call.model=s.get('model_name') or ''
@@ -361,6 +375,7 @@ def gateway(gui,manager,config,key,refresh):
             call.status=status_code
             def finish(phase):
                 call.close(status_code,phase)
+                if ephemeral:index.history.forget(call.project)
                 close()
             def chunks():
                 phase='cancelled'

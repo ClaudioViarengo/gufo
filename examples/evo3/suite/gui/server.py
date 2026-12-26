@@ -509,7 +509,10 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
                 raise ValueError("The Gufo API and launcher need different ports (defaults: 8080 and 8090).")
             command = build_command(values, check_files=True,
                                     extension_info=inspect_executable(values["executable"]))
-            launch = {"preset_id": preset["id"], "preset_name": preset["name"],
+            import local_models
+            source=values["model"]
+            label=local_models.TITLES.get(local_models.key(source),Path(source).stem)
+            launch = {"preset_id": preset["id"], "preset_name": preset["name"],"model_label":label,
                       "modified": values != resolved_settings(document, preset["id"]),
                       "settings": values}
             with status_lock:

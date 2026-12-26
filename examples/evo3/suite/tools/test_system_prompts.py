@@ -15,6 +15,9 @@ class Templates(unittest.TestCase):
             manager=Mock()
             manager.budget_settings={}
             gui=server.create_app(cfg,manager,threading.Event())
+            import retention,project_service
+            history=retention.History(project_service.RemoteStats())
+            gui.extensions['x3_index']=Mock(history=history)
             api=gufo_api.gateway(gui,manager,cfg,'test',lambda:None)
             cl=gui.test_client()
             token=re.search('name="gufo-token" content="([^"]+)"',cl.get('/').text)[1]
@@ -61,6 +64,12 @@ class Templates(unittest.TestCase):
                 self.assertEqual(lan.catalog()['names'][key],'Debug')
                 change('save',settings=presets.resolved_settings(doc),prompt=dict(enabled=False,text='inattivo'))
                 self.assertEqual(forward('Debug')['messages'][0]['content'],'OpenCode')
+                auth.update({'X-Gufo-Remote':'1','X-Gufo-Project':'a'*64})
+                body=forward('Debug')
+                assert not body['cache_persist'] and not body['cache_capture']
+                assert history.activity.rows[0].project=='a'*64
+                history.forget('a'*64)
+                assert all(row.project is None for row in history.activity.rows)
                 manager.stop.assert_not_called()
 
     def test_images(self):

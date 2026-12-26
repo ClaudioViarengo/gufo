@@ -108,7 +108,7 @@ def run():
             if not name.startswith('app/'):continue
             part=Path(name).relative_to('app')
             if client and part.parts[0] in ('bin','Banco','tls-packages','Models.cmd','Server.cmd','Firewall.ps1','Gufo Suite.cmd'):continue
-            if not client and part.name in ('Client.cmd','Stop-Client.cmd','Verifica.cmd','context_sync.py'):continue
+            if not client and part.name in ('Client.cmd','Stop-Client.cmd','Elimina-dati-remoti.cmd','Verifica.cmd','context_sync.py'):continue
             dst=pending/part
             dst.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(APP/part,dst)
@@ -131,7 +131,7 @@ def run():
                 if not to.exists() and src.suffix not in ('.py','.pyc','.cmd','.lock','.exe','.dll'):
                     to.parent.mkdir(exist_ok=True,parents=True)
                     shutil.copy2(src,to)
-            for name in ['Gufo-pair.json','lan.key','client.json','launcher-coding.json','hybrid.json','progetto.json','client-api.key','turbo/mode.txt','turbo/model.txt','turbo/tbrill-model.txt']:
+            for name in ['Gufo-pair.json','lan.key','client.json','client-projects.json','launcher-coding.json','hybrid.json','progetto.json','client-api.key','turbo/mode.txt','turbo/model.txt','turbo/tbrill-model.txt']:
                 if (backup/name).is_file():shutil.copy2(backup/name,pending/name)
         pending.rename(root)
     except Exception:

@@ -9,7 +9,7 @@ let enabled=true,npu=true
 const plugin=Function('readFile','randomUUID','isAbsolute','relative','resolve','fetch',mod)(
  async()=>'test',()=> '0123456789abcdefghij',win32.isAbsolute,win32.relative,win32.resolve,
  async (url,opt)=>{
-  const data=JSON.parse(opt.body)
+  if(opt.method==='HEAD')return new Response(null,{status:401});const data=JSON.parse(opt.body)
   if(data.query)calls.push(data)
   return Response.json({enabled,npu,source:npu?'npu':'fts5',faiss:npu?1:0,results:[]})
  })
@@ -21,6 +21,10 @@ try{
  const before=tool=>hooks['execute.before']({sessionID,tool,input:{code:'private script',command:'private command',path:'new.js'}})
  await events.prompt({sessionID,prompt:{text:'Find drawSnake in the project'}})
  await events.context({sessionID,model:{providerID:'gufo-evox3',id:'test'},tools:{execute:{}},system:[],messages:[]})
+ const req={sessionID,kind:'title',model:{providerID:'gufo-evox3',id:'test'},request:new Request('http://127.0.0.1:18090/v1/chat/completions',{method:'POST',body:'{}'})}
+ await events['http.request'](req)
+ assert.equal(req.request.headers.get('X-Gufo-Lease'),'0123456789abcdefghij')
+ assert.equal(await req.request.text(),'{}')
  for(const tool of ['execute','shell','grep','glob','read'])await before(tool)
  assert.equal(calls.length,5)
  assert(calls.every(c=>c.guard&&c.query.includes('drawSnake')&&!JSON.stringify(c).includes('private')))

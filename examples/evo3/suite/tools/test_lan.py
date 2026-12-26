@@ -21,6 +21,9 @@ class Upstream(BaseHTTPRequestHandler):
     def do_POST(self):
         assert self.headers['Authorization']=='Bearer server-secret'
         assert self.path==lan.CHAT
+        assert self.headers['X-Gufo-Remote']=='1'
+        assert self.headers['X-Gufo-Project']==project
+        assert 'X-Gufo-Lease' not in self.headers
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         assert body['stream'] and body['messages'][0]['content']=='Hello'
         self.send_response(200)
@@ -49,7 +52,10 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(lan,'ROOT',Path(tmp)), \
     server.gateway=engine.server_port
     lan.PORT=server.server_port
     remote=lan.Remote(data)
-    local=start(lan.Network('127.0.0.1',0,'local-secret',remote=remote))
+    project=lan.secrets.token_hex(32)
+    index.history=lan.retention.History(index.remote_stats)
+    client_index=SimpleNamespace(token='search-key',sessions={'current':(Path(tmp),lan.time.monotonic()+120)},project_key=lambda root:project)
+    local=start(lan.Network('127.0.0.1',0,'local-secret',remote=remote,index=client_index))
     try:
         try:lan.Remote(dict(data,token='A'*64)).request(lan.PROFILE)
         except RuntimeError as err:assert '401' in str(err)
@@ -67,9 +73,15 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(lan,'ROOT',Path(tmp)), \
         stats=index.remote_stats.snapshot()
         assert stats['counts']==dict(tool=1,guard=1,prefetch=1,legacy=1,index=1,error=0)
         assert 'private-text' not in json.dumps(stats)
+        encoder_client.trigger.project=project
+        encoder_client.trigger.kind='guard'
+        encoder_client.embed(['task: code retrieval | query: synthetic'])
+        assert len(index.remote_stats.snapshot()['recent'])==6
+        remote.request(lan.retention.FORGET,dict(project=project))
+        assert len(index.remote_stats.snapshot()['recent'])==5
         conn=http.client.HTTPConnection('127.0.0.1',local.server_port,timeout=10)
         conn.request('POST',lan.CHAT,json.dumps(dict(stream=True,messages=[dict(content='Hello')])),
-                     {'Authorization':'Bearer local-secret'})
+                     {'Authorization':'Bearer local-secret','X-Gufo-Lease':'current'})
         response=conn.getresponse()
         assert response.status==200 and response.readline()==b'data: first\n'
         received.set()

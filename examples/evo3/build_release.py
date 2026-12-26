@@ -3,7 +3,7 @@ import argparse,hashlib,json,sys,os,re,shutil,zipfile,subprocess
 from pathlib import Path
 from install import RUNTIME,sha
 ROOT=Path(__file__).resolve().parent
-VERSION='3.0.0-rc.8'
+VERSION='3.0.0-rc.9'
 BASE='Gufo-Suite-'+VERSION
 def write(p,t):
     p.parent.mkdir(parents=True,exist_ok=True)
@@ -78,7 +78,7 @@ def scan(folder):
     hits=[]
     for f in folder.rglob('*'):
         if not f.is_file():continue
-        if f.name.lower() in ('opencode.json','progetto.json','launcher-coding.json','stato.json','ibrido.json','hybrid.json','accesso.txt','session.json','session-idle.json','system-prompts.json','client.json','gufo-pair.json','verifica-contesto.txt','.env') or f.suffix.lower() in ('.gguf','.key','.log','.sqlite','.safetensors','.bak','.jsonl','.pyc'):
+        if f.name.lower() in ('opencode.json','progetto.json','launcher-coding.json','stato.json','ibrido.json','hybrid.json','accesso.txt','session.json','session-idle.json','system-prompts.json','client.json','client-projects.json','gufo-pair.json','verifica-contesto.txt','.env') or f.suffix.lower() in ('.gguf','.key','.log','.sqlite','.safetensors','.bak','.jsonl','.pyc'):
             hits.append((str(f.relative_to(folder)),'private file'))
         if f.name=='runtime.zip' and sha(f)==RUNTIME:continue
         raw=f.read_bytes()

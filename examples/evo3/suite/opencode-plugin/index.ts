@@ -426,13 +426,19 @@ export default Plugin.define({
       if (disposed) return
       try {
         if(!GUFO.has(event.model?.providerID))return
-        const req = event.request
+        let req = event.request
         const url = new URL(req.url)
         if (!["http://127.0.0.1:8090","http://127.0.0.1:18090"].includes(url.origin)
           || url.pathname !== "/v1/chat/completions" || req.method !== "POST") return
         if (url.port==="18090") {
           booting ??= startGateway().finally(()=>{booting=undefined})
           await booting
+        }
+        if(client && url.port==="18090"){
+          const headers=new Headers(req.headers)
+          headers.set("X-Gufo-Lease",lease)
+          req=new Request(req,{headers})
+          event.request=req
         }
         if (event.kind !== "primary") return
         const active=scope(event.sessionID)

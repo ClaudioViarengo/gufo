@@ -24,6 +24,7 @@ class Call:
         self.status=None
         self.model=''
         self.phase='running'
+        self.project=None
         self.tools=[]
         self.writes={}
         self.guard=False
@@ -200,6 +201,10 @@ class Activity:
         call=Call('/v1'+path,method)
         with self.lock:self.rows.appendleft(call)
         return call
+    def forget(self,key):
+        with self.lock:
+            self.rows=deque((row for row in self.rows if row.project!=key),maxlen=HISTORY)
+
     def preview(self,selected):
         with self.lock:
             item=next((x for x in self.rows if x.id==selected),None)

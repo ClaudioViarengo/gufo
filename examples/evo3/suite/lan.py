@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'gui'), str(ROOT / 'search-packages')]
 import hybrid as h
+import retention
 import semantic
 import project_service as ps
 
@@ -119,7 +120,8 @@ class RemoteEncoder:
 
     def embed(self, texts, timeout=180):
         kind = getattr(self.trigger, 'kind', 'index')
-        data = self.remote.request(EMBED, dict(input=texts, revision=semantic.REVISION, trigger=kind), timeout)
+        project=getattr(self.trigger,'project',None)
+        data = self.remote.request(EMBED, dict(input=texts, revision=semantic.REVISION, trigger=kind,project=project), timeout)
         vectors = data['vectors']
         if (data.get('revision') != semantic.REVISION or len(vectors) != len(texts)
                 or any(len(v) != semantic.DIM or not all(math.isfinite(x) for x in v)
@@ -134,6 +136,8 @@ class ClientIndex(ps.Service):
 
     def allowed(self, root):
         if not super().allowed(root):return False
+        ids=getattr(self.manager,'ids',None)
+        if ids and ids.retired(root):return False
         try:
             if root.resolve()!=root:return False
             if any(root.is_relative_to(Path(p).resolve()) for p in self.prefs.get('disabled',[])):return False
@@ -151,14 +155,24 @@ class ClientIndex(ps.Service):
             if not self.allowed(root):return dict(enabled=False,prefetch=False)
         return super().lease(data)
 
+    def project_key(self,root):
+        ids=getattr(self.manager,'ids',None)
+        return ids.key(root) if ids and root and self.allowed(root) else None
+
+    def work(self,p):
+        self.encoder.trigger.project=self.project_key(p.root)
+        try:return super().work(p)
+        finally:del self.encoder.trigger.project
+
     def lookup(self,data):
         automatic=data.get('prefetch') is True
         trigger=self.encoder.trigger
+        trigger.project=self.project_key(self.sessions.get(data.get('lease'),(None,0))[0])
         trigger.kind='prefetch' if automatic else ('guard' if data.get('guard') is True else 'tool')
         try:
             return self.retrieve(data['query'],data['root'],data['lease'],automatic=automatic)
         finally:
-            del trigger.kind
+            del trigger.kind,trigger.project
 
     def busy(self, foreground=False):
         return ''
@@ -218,6 +232,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             headers = {'Authorization': 'Bearer ' + (s.remote.token if s.remote else s.api_key),
                        'Content-Type': 'application/json', 'User-Agent': 'OpenCode Gufo'}
+            if self.path==CHAT:
+                if s.remote:
+                    lease=self.headers.get('X-Gufo-Lease','')
+                    session=getattr(s.index,'sessions',{}).get(lease)
+                    project=s.index.project_key(session[0]) if session and session[1]>time.monotonic() else None
+                else:
+                    project=self.headers.get('X-Gufo-Project','')
+                    headers['X-Gufo-Remote']='1'
+                if project and retention.KEY.fullmatch(project):headers['X-Gufo-Project']=project
             progress = self.headers.get('X-Gufo-Progress', '')
             if re.fullmatch('(primary|compaction|decision)/[012]', progress):
                 headers['X-Gufo-Progress'] = progress
@@ -249,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.forward(None)
             if not s.remote and self.path == PROFILE and self.command == 'GET':
                 return self.reply(200, s.catalog())
-            if self.command != 'POST' or self.path not in ((CHAT, SEARCH, PROJECT) if s.remote else (CHAT, EMBED)):
+            if self.command != 'POST' or self.path not in ((CHAT, SEARCH, PROJECT) if s.remote else (CHAT, EMBED, retention.FORGET)):
                 return self.reply(404, {'error': 'Route not available'})
             size = int(self.headers.get('Content-Length', '0'))
             if self.headers.get('Transfer-Encoding') or not 0 < size <= (64 << 20 if self.path == CHAT else 512 << 10):
@@ -262,6 +285,10 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError()
+            if not s.remote and self.path==retention.FORGET:
+                if set(data)!={'project'}:raise ValueError()
+                s.index.history.forget(data['project'])
+                return self.reply(200,dict(forgotten=True))
             if local_search:
                 if self.path == PROJECT:
                     return self.reply(200, s.index.lease(data))
@@ -273,6 +300,10 @@ class Handler(BaseHTTPRequestHandler):
             query = len(texts)==1 and texts[0].startswith('task: code retrieval | query: ')
             kind = data.get('trigger','legacy') if query else 'index'
             if query and kind not in ('tool','guard','prefetch','legacy'):kind='legacy'
+            project=data.get('project')
+            if project is not None:
+                if not isinstance(project,str) or not retention.KEY.fullmatch(project):raise ValueError()
+                s.index.history.touch(project,query)
             started = time.monotonic()
             ok = False
             try:
@@ -282,7 +313,12 @@ class Handler(BaseHTTPRequestHandler):
                     vectors = s.index.encoder.embed(texts)
                     ok = True
             finally:
-                s.index.remote_stats.record(self.client_address[0],kind,len(texts),time.monotonic()-started,ok)
+                if project is None:
+                    s.index.remote_stats.record(self.client_address[0],kind,len(texts),time.monotonic()-started,ok)
+                else:
+                    with s.index.history.lock:
+                        if project in s.index.history.seen:
+                            s.index.remote_stats.record(self.client_address[0],kind,len(texts),time.monotonic()-started,ok,project)
             return self.reply(200, dict(vectors=vectors, revision=semantic.REVISION))
         except (KeyError, TypeError, ValueError):
             if not getattr(self, 'sent', False):
@@ -357,11 +393,13 @@ def client(app, configure=False):
     register_client(app)
     roots = tuple(sorted({Path(p) for p in data['projects'] if Path(p).is_absolute()},key=lambda p:len(p.parts)))
     ps.catalog.client_roots = roots
-    manager = SimpleNamespace(roots=roots)
+    ids=retention.ClientProjects(ROOT/'client-projects.json',remote)
+    manager = SimpleNamespace(roots=roots,ids=ids)
     index = ClientIndex(manager, encoder=RemoteEncoder(remote))
     web = Network('127.0.0.1', 18090, app.local_key(), remote=remote, index=index)
     import context_sync
     observer = context_sync.watch(app,remote)
+    ids.watch(observer)
     try:
         app.suite_links.atomic(ROOT / 'search-session.key', index.token)
         print('Gufo Client running. Close this window to stop.', flush=True)
@@ -487,7 +525,20 @@ if __name__ == '__main__':
     if not ps.OPTIONS.exists():
         h.write(ps.OPTIONS, dict(auto=True, prefetch=True, disabled=[], root='', max_files=1500,
                                  max_chunks=5000, top_k=5))
-    if sys.argv[1] == 'plugins':
+    if sys.argv[1]=='forget':
+        ids=retention.ClientProjects(ROOT/'client-projects.json',Remote(h.read(CLIENT)))
+        paths=sorted(ids.data['roots'])
+        for i,path in enumerate(paths,1):print(i,path)
+        answer=input('Numero del progetto da dimenticare sul server, Invio per annullare > ').strip()
+        if answer not in map(str,range(1,len(paths)+1)):sys.exit(0)
+        target=Path(paths[int(answer)-1])
+        print(target)
+        if input('Eliminare i dati remoti anche delle sottocartelle? Scrivi ELIMINA > ').strip()=='ELIMINA':
+            count=ids.remove(target)
+            try:ids.flush()
+            except Exception:print('Operazione in coda. Riprovo al prossimo avvio del client.')
+            else:print('Progetti rimossi dal server:',count)
+    elif sys.argv[1] == 'plugins':
         register_client(app)
     elif sys.argv[1] == 'server':
         configure_server()

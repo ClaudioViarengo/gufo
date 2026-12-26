@@ -40,6 +40,11 @@
       <button type="button" id="exit-button" class="quiet" data-i18n="Exit" data-i18n-title="Close server and launcher" title="Close server and launcher">Exit</button>
     </div>
   </header>
+  <div id="running-bar" role="status" aria-live="polite">
+    <strong id="running-phase">…</strong>
+    <div><span data-i18n="Model">Model</span><b id="running-model">—</b></div>
+    <div><span>Template</span><b id="running-template">—</b></div>
+  </div>
   <main>
     {% include "dashboard.html" %}
     <div id="launcher-view">
