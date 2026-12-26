@@ -3,7 +3,7 @@ import argparse,hashlib,json,sys,os,re,shutil,zipfile,subprocess
 from pathlib import Path
 from install import RUNTIME,sha
 ROOT=Path(__file__).resolve().parent
-VERSION='3.0.0-rc.11'
+VERSION='3.0.0-rc.12'
 BASE='Gufo-Suite-'+VERSION
 def write(p,t):
     p.parent.mkdir(parents=True,exist_ok=True)
@@ -65,10 +65,10 @@ def app_files(x,bin_dir,b,tools,out):
     bank(b,out/'Banco')
     for f in ['Convert-Qwen.ps1','QwenConverter.cs','huggingface.json','multilingual.py']:copy(tools/f,out/f)
     tree(ROOT/'suite',out,('cache','rollback','reports','models','download','opencode','runtime','embeddinggemma-2'))
-    known={}
+    known=json.loads((out/'suite.json').read_text('utf8'))['plugins']
     for name,src in (('gufo-x3-search','opencode-plugin'),('gufo-focused-read','focused-read')):
         files=[x/src/'index.ts',*list((x/'rollback').glob('*/'+src+'/index.ts'))]
-        known[name]=sorted({digest(f.read_text('utf8')) for f in files if f.is_file()})
+        known[name]=sorted(set(known.get(name,())) | {digest(f.read_text('utf8')) for f in files if f.is_file()})
     write(out/'suite.json',json.dumps(dict(product='gufo-evox3-suite',version=VERSION,plugins=known),indent=2))
     write(out/'Gufo Suite.cmd','@echo off\ncd /d "%~dp0"\nstart "" "python-3.12.10-gui1\\pythonw.exe" -B -X utf8 "gufo-coding.py"\n')
 def scan(folder):
@@ -87,12 +87,12 @@ def scan(folder):
         if re.search(rb'sk-gufo-[a-zA-Z0-9_-]{43}|hf_[a-zA-Z0-9]{28,}|ghp_[a-zA-Z0-9]{30,}',raw):hits.append((str(f.relative_to(folder)),'secret pattern'))
         if any(s in data for s in private) or re.search(rb'gufo-produzione-\d{8}-\d{4}|192\.168\.5\.(?:17[0-9])\b',data):hits.append((str(f.relative_to(folder)),'machine path'))
     if hits:raise ValueError(hits[:20])
-def package(folder,output):
+def package(folder,output,*,flat=False):
     output.parent.mkdir(exist_ok=True,parents=True)
     tmp=output.with_suffix('.tmp')
     with zipfile.ZipFile(tmp,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=5) as z:
         for f in sorted(folder.rglob('*')):
-            if f.is_file():z.write(f,folder.name+'/'+f.relative_to(folder).as_posix(),compress_type=zipfile.ZIP_STORED if f.suffix=='.zip' else zipfile.ZIP_DEFLATED)
+            if f.is_file():z.write(f,('' if flat else folder.name+'/')+f.relative_to(folder).as_posix(),compress_type=zipfile.ZIP_STORED if f.suffix=='.zip' else zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(tmp) as z:
         if z.testzip():raise ValueError('ZIP failed integrity check')
     tmp.replace(output)

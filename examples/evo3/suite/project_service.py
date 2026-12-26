@@ -147,11 +147,18 @@ class RemoteStats:
         self.lock=threading.Lock()
         self.counts=dict(tool=0,guard=0,prefetch=0,legacy=0,index=0,error=0)
         self.recent=deque(maxlen=32)
+        self.windows=deque(maxlen=15)
 
     def record(self,client,kind,inputs,elapsed,success,project=None):
         with self.lock:
             self.counts[kind if success else "error"]+=1
-            self.recent.appendleft(dict(project=project,at=int(walltime.time()),client=client,kind=kind,
+            stamp=int(walltime.time())
+            if success and kind in ("tool","guard","prefetch","legacy"):
+                minute=stamp//60
+                if not self.windows or self.windows[-1][0]!=minute:
+                    self.windows.append((minute,dict(tool=0,guard=0,prefetch=0,legacy=0)))
+                self.windows[-1][1][kind]+=1
+            self.recent.appendleft(dict(project=project,at=stamp,client=client,kind=kind,
                 inputs=inputs,ms=round(elapsed*1000),ok=success))
 
     def forget(self,key):
@@ -159,7 +166,11 @@ class RemoteStats:
 
     def snapshot(self):
         with self.lock:
-            return dict(counts=self.counts.copy(),recent=[{k:v for k,v in row.items() if k!='project'} for row in self.recent])
+            minute=int(walltime.time())//60
+            periods=dict(self.windows)
+            series=[dict(at=i*60,**periods.get(i,dict(tool=0,guard=0,prefetch=0,legacy=0)))
+                    for i in range(minute-14,minute+1)]
+            return dict(counts=self.counts.copy(),series=series,recent=[{k:v for k,v in row.items() if k!='project'} for row in self.recent])
 
 
 class RetrievalStats:
@@ -410,6 +421,7 @@ class Service:
         if not catalog.db_path(root).is_file():return empty
         key=catalog.digest(query.strip())
         trace={'faiss':0,'npu':False}
+        if getattr(self,'remote_index',False) and not automatic:trace['remote_index']=True
         with self.lock:
             p=self.projects.get(root)
             version=p.revision if p else -1
@@ -427,7 +439,7 @@ class Service:
                 hits=self.search(query,folder,lease,trace,interactive=not automatic)
                 rows=catalog.context(root,hits) if automatic else catalog.tool_context(root,hits,query)
             except catalog.apsw.Error:
-                return empty
+                return dict(empty,reason="index_busy")
         # Never cache degraded answers. A subsequent call can use the NPU as soon as it is ready.
         hashes={}
         if automatic and not cached and rows and trace['npu'] and trace['faiss'] and p:
@@ -443,7 +455,14 @@ class Service:
             if current and hashes and p.watch and not p.dirty and not p.full:
                 if len(p.memo)>=12:p.memo.pop(next(iter(p.memo)))
                 p.memo[key]=(rows,hashes)
-            mode='cache' if cached else 'npu' if trace['faiss'] and trace['npu'] else 'fts5'
+            if trace.get('remote_index'):
+                if trace.get('empty_index'):
+                    if (not current or p.full or p.dirty or p.stats.get('chunks')!=0 or
+                            p.stats.get('limited') or p.message=='Aggiornamento FTS5'):
+                        return dict(empty,reason='scan_pending')
+                if not trace['npu']:trace.setdefault('reason','encoder_unavailable')
+            verified=trace['faiss'] or trace.get('exact') or trace.get('empty_index')
+            mode='cache' if cached else 'npu' if verified and trace['npu'] else 'fts5'
             if not cached:self.queries+=1
             self.last_search=dict(**trace,kind=kind,cached=cached,source=mode,ms=round(1000*(now()-started)),
                                   hits=len(rows),project=root.name)
@@ -472,7 +491,9 @@ class Service:
             try:
                 vector=self.encoder.embed(['task: code retrieval | query: '+query.strip()],timeout=.8 if trace is not None and not interactive else 8)[0]
                 metrics['npu']=True
-            except Exception as exc:print('Query NPU:',exc,flush=True)
+            except Exception as exc:
+                if metrics.get('remote_index'):metrics['reason']='embedding_failed'
+                print('Query NPU:',exc,flush=True)
             finally:self.io.release()
         rows=catalog.search(root,query.strip(),min(10,cfg['top_k']),self.hot,vector,metrics)
         validate()

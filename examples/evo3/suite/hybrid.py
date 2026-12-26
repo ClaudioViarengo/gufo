@@ -198,6 +198,8 @@ def mount(app,manager,stop):
                 embedding=dict(files=checkpoint_ready(),dimensions=DIM,root=read(ROOT/'progetto.json')['root'],
                                running=index.encoder.running(),
                                ready=index.encoder.running() and index.encoder.ready.is_set()),
+                loop_info=(manager.last_loop if isinstance(getattr(manager,'last_loop',None),dict)
+                    and manager.last_loop.get('pid')==snap.get('pid') else dict(state='clear',cycles=0,period=0)),
                 budget=getattr(manager,'last_budget',None) if snap['state']=='ready' else None,
                 chat=dict(state=snap['state'],model=snap.get('model_name') if snap.get('pid') else None,
                           speculative=snap.get('loaded_speculation'),dispatch=snap.get('x3_dispatch'),

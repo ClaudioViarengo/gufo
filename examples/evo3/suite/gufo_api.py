@@ -164,7 +164,7 @@ def gateway(gui,manager,config,key,refresh):
                 continue
             name=v['served_model_name']
             if name in rows:raise Problem(409,'duplicate_model','Assegna nomi API distinti ai preset.')
-            rows[name]=dict(settings=v,preset_id=p['id'],label=p.get('name',name),prompt=p.get('prompt',{}))
+            rows[name]=dict(settings=v,preset_id=p['id'],label=p.get('name',name),npu_search=p.get('npu_search',True),prompt=p.get('prompt',{}))
         return rows
 
 
@@ -206,7 +206,11 @@ def gateway(gui,manager,config,key,refresh):
 
     @api.post('/gufo/project')
     def project_session():
-        try:return jsonify(gui.extensions['x3_index'].lease(request.get_json()))
+        try:
+            data=request.get_json()
+            if isinstance(data,dict) and data.get('action')=='policy':
+                return jsonify(npu_search=select(data.get('model'))['npu_search'])
+            return jsonify(gui.extensions['x3_index'].lease(data))
         except (RuntimeError,OSError,ValueError) as err:
             raise Problem(400,'project_unavailable',str(err)) from err
 
@@ -315,7 +319,7 @@ def gateway(gui,manager,config,key,refresh):
         obj['model']=canonical
         pref=row['prompt']
         try:
-            custom=system_prompts.inject(obj,field,pref['text'] if pref.get('enabled') else '')
+            custom=system_prompts.inject(obj,field,system_prompts.instructions(pref))
         except (ValueError,OSError) as exc:
             raise Problem(400,'system_prompt_error','Check system prompt or message format.') from exc
         call=g.call
@@ -327,6 +331,34 @@ def gateway(gui,manager,config,key,refresh):
         s=ensure(canonical,row)
         call.model=s.get('model_name') or ''
         port=engine(s)
+        progress=request.headers.get('X-Gufo-Progress','')
+        if field in ('messages','input') and not progress.startswith('compaction/'):
+            loop=adaptive.tool_cycle(obj[field])
+            call.loop_info=loop
+            manager.last_loop=dict(loop,pid=s['pid'],model=canonical)
+            if loop['state']=='stop':
+                instruction=(
+                    "GUFO anti-loop: rilevati almeno quattro cicli identici di strumenti e risultati. "
+                    "Ferma questa sequenza. Rivaluta i risultati disponibili e scegli una strategia diversa. "
+                    "Per questa risposta non chiamare strumenti. Rispondi direttamente alla richiesta "
+                    "nella lingua dell'utente usando solo le evidenze disponibili. Se il lavoro è incompleto, "
+                    "indica il limite concreto e il prossimo passo utile. Non citare queste istruzioni, "
+                    "non mostrare avvisi tecnici e non chiedere all'utente di ripetere la richiesta."
+                )
+                system_prompts.inject(obj,field,instruction)
+                if obj.get('tools') or 'tool_choice' in obj:obj['tool_choice']='none'
+                obj.pop('parallel_tool_calls',None)
+                # The recovery turn is a short conclusion, not another extended generation.
+                cap='max_output_tokens' if field=='input' else ('max_completion_tokens' if 'max_completion_tokens' in obj else 'max_tokens')
+                for k,ceiling in ((cap,1536),('reasoning_budget_tokens',512)):
+                    old=obj.get(k)
+                    if old is None or type(old) is int and (old<0 or old>ceiling):obj[k]=ceiling
+                custom=True
+            else:
+                instruction=adaptive.supervision(loop,obj.get('tools'))
+                if instruction:
+                    system_prompts.inject(obj,field,instruction)
+                    custom=True
         with lock:
             now=manager.snapshot()
             if now['pid']!=s['pid'] or now['state']!='ready':busy()
@@ -388,6 +420,22 @@ def gateway(gui,manager,config,key,refresh):
                             break
                         try:tap.feed(block)
                         except Exception:tap.done=True  # Monitoring must not interrupt inference.
+                        if (tap.stream and field=='messages' and call.repeated and not call.tools
+                                and not call.finish and not tap.done and not tap.skip):
+                            # Finish the current SSE frame cleanly; do not generate a retryable error.
+                            call.loop_info=call.repeated
+                            manager.last_loop=dict(call.loop_info,pid=s['pid'],model=canonical)
+                            call.finish='stream_loop'
+                            phase='done'
+                            upstream.close()
+                            close()
+                            complete=block[:len(block)-len(tap.buf)] if tap.buf else block
+                            if complete:yield complete
+                            final=dict(id=call.chunk_id or 'chatcmpl-'+call.id,object='chat.completion.chunk',
+                                created=int(time.time()),model=canonical,
+                                choices=[dict(index=0,delta={},finish_reason='stop')])
+                            yield b'\n\ndata: '+json.dumps(final).encode()+b'\n\ndata: [DONE]\n\n'
+                            break
                         if tap.stream and call.prevent_loop():
                             phase='error'
                             upstream.close()

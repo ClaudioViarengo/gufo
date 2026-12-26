@@ -66,6 +66,10 @@
   <section class="model-section" aria-labelledby="devices-heading">
     <div class="section-head"><h2 id="devices-heading"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><span  data-i18n="Acceleration">Acceleration</span></h2><span id="active-device" class="muted-status"></span></div>
     <div class="device-fields">
+      <div class="config-row">
+        <label for="template-npu-search" data-i18n="NPU project search">NPU project search</label>
+        <input id="template-npu-search" type="checkbox" checked>
+      </div>
       <div class="config-row"><div><label for="x3-mode" data-i18n="NPU workload">NPU workload</label><small class="field-status" id="x3-mode-state"></small></div>
         <select id="x3-mode" disabled aria-describedby="x3-mode-state"><option data-i18n="Checking…">Checking…</option></select></div>
       <div class="config-row"><div><label for="speculative" data-i18n="Speculative decoding">Speculative decoding</label><small id="draft-state" class="field-status"></small></div><select id="speculative" name="speculative"></select></div>

@@ -1,4 +1,4 @@
-"""Refresh only the paired provider's model limits."""
+"""Refresh the paired provider catalog, reasoning variants and limits."""
 from pathlib import Path
 import json
 import os
@@ -62,6 +62,8 @@ def adjust(app, remote, stop=None):
     results = {}
     changed = False
     names=info.get('names',{})
+    profiles=info.get('reasoning',{})
+    if not isinstance(profiles,dict):raise ValueError('Invalid reasoning catalog')
     if names:
         if set(names)!=set(info['models']) or not all(isinstance(v,str) and 0<len(v)<=80 for v in names.values()):
             raise ValueError('Catalogo template non valido.')
@@ -77,6 +79,10 @@ def adjust(app, remote, stop=None):
                 else:
                     models[name]['tool_call']=True
                     if vision:models[name].update(attachment=True,modalities=dict(input=inputs,output=['text']))
+                changed=True
+            variants=app.suite_links.reasoning_variants(name,profiles.get(name),section=='providers')
+            if models[name].get('variants')!=variants:
+                models[name]['variants']=variants
                 changed=True
             if models[name].get('name')!=names[name]:
                 models[name]['name']=names[name]
@@ -162,7 +168,7 @@ def watch(app, remote, interval=60):
                     current = refresh(rows, changed)
                     pending = not current or stale(rows, current)
                 if changed:
-                    print('Limiti Gufo aggiornati',flush=True)
+                    print('Catalogo e livelli di ragionamento Gufo aggiornati',flush=True)
                 last_error = None
             except Exception as exc:
                 if type(exc) != last_error:

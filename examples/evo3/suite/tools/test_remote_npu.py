@@ -46,6 +46,19 @@ def exercise(remote,folder):
                 answer=service.lookup(dict(lease,query='drawSnake',**flags))
                 assert answer['source']=='npu' and answer['faiss']==1,answer
                 assert {r['path'] for r in answer['results']}=={'game.js'}
+            with patch.object(service.hot,'find',side_effect=ImportError('FAISS unavailable')):
+                result=service.lookup(dict(lease,query='drawSnake'))
+                assert result['source']=='npu' and result['exact']==1 and not result['faiss'],result
+                assert result['results'][0]['path']=='game.js'
+            empty=base/'empty'
+            empty.mkdir()
+            empty_request=dict(root=str(empty),lease=uuid.uuid4().hex)
+            assert service.lease(dict(empty_request,action='open'))['enabled']
+            result=service.lookup(dict(empty_request,query='project overview'))
+            assert result['source']=='npu' and result['empty_index'] and not result['results'],result
+            with patch.object(service.encoder,'embed',side_effect=TimeoutError()):
+                failed=service.lookup(dict(empty_request,query='project overview'))
+                assert failed.get('reason')=='embedding_failed' and not failed['npu'],failed
             service.lease(dict(lease,action='close'))
             assert not service.lookup(dict(lease,query='drawSnake'))['npu']
         finally:
@@ -59,5 +72,5 @@ if __name__=='__main__':
         return dict(revision=lan.semantic.REVISION,vectors=[[1.0]+[0.]*(lan.semantic.DIM-1) for t in data['input']])
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
         exercise(SimpleNamespace(request=request),Path(tmp))
-    assert seen==['index','guard','tool','prefetch'],seen
+    assert seen==['index','guard','tool','prefetch','tool','tool'],seen
     print('PASS nested root, exclusions, inherited gitignore, lease expiry and remote triggers')

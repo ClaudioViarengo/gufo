@@ -13,6 +13,29 @@ MAX_FRAME=1024*1024
 MAX_JSON=4*MAX_FRAME
 THINK=re.compile(r'<(/?)(think|reasoning|analysis)>',re.I)
 
+class StreamCycle:
+    """Bounded word fingerprints, with no text retained between requests."""
+    def __init__(self):
+        self.words=deque(maxlen=1024)
+        self.count=0
+        self.partial=''
+    def feed(self,text):
+        if not isinstance(text,str) or not text:return
+        text=self.partial+text
+        parts=text.split()
+        self.partial=parts.pop()[-128:] if parts and not text[-1].isspace() else ''
+        for part in parts:
+            self.words.append(hash(part))
+            size=len(self.words)
+            self.count+=1
+            if size<48 or self.count%4:continue
+            w=list(self.words)
+            for n in range(12,min(256,size//4)+1):
+                if w[-1]!=w[-1-n] or w[-2]!=w[-2-n]:continue
+                if w[-4*n:]==w[-n:]*4:
+                    return n
+
+
 class Call:
     def __init__(self,route,method):
         self.id=uuid4().hex[:16]
@@ -28,6 +51,10 @@ class Call:
         self.tools=[]
         self.writes={}
         self.guard=False
+        self.loop_info=None
+        self.stream_checks={}
+        self.repeated=None
+        self.chunk_id=None
         self.blocked=False
         self.output=''
         self.truncated=False
@@ -47,6 +74,12 @@ class Call:
             self.phase=phase or ('error' if status>=400 else 'done')
             self.pending=''
 
+    def scan(self,channel,text):
+        if self.repeated or self.tools or not text or self.loop_info is None:return
+        if channel not in self.stream_checks:self.stream_checks[channel]=StreamCycle()
+        period=self.stream_checks[channel].feed(text)
+        if period:self.repeated=dict(state=channel,period=period,cycles=4)
+
     def text(self,part):
         # Reasoning is a separate channel. Suppress inline thought tags even across deltas.
         if not isinstance(part,str) or not part:return
@@ -61,11 +94,14 @@ class Call:
         parts=[]
         for m in THINK.finditer(text):
             if not self.hidden:parts.append(text[at:m.start()])
+            else:self.scan("reasoning",text[at:m.start()])
             self.hidden=not bool(m[1])
             at=m.end()
         if not self.hidden:parts.append(text[at:])
+        else:self.scan("reasoning",text[at:])
         public=''.join(parts)
         if not public:return
+        self.scan('text',public)
         if self.ttft is None:self.ttft=round((time.monotonic()-self.start)*1000)
         self.output+=public
         if len(self.output)>TAIL:
@@ -103,6 +139,7 @@ class Call:
 
     def message(self,msg):
         if not isinstance(msg,dict):return
+        self.scan('reasoning',msg.get('reasoning_content') or msg.get('reasoning'))
         content=msg.get('content')
         if isinstance(content,str):self.text(content)
         elif isinstance(content,list):
@@ -119,6 +156,7 @@ class Call:
             if data.get('error') or data.get('type') in ('error','response.failed'):
                 self.finish='error'
                 return
+            if isinstance(data.get('id'),str):self.chunk_id=data['id']
             self.usage(data.get('usage'))
             for c in (data.get('choices') or [])[:1]:
                 if not isinstance(c,dict) or c.get('index',0)!=0:continue
@@ -149,7 +187,7 @@ class Call:
             return dict(id=self.id,route=self.route,method=self.method,model=self.model,
                         at=round(self.started*1000),ms=round(((self.end or time.monotonic())-self.start)*1000),
                         phase=self.phase,status=self.status,tools=self.tools.copy(),has_text=bool(self.output),
-                        tokens=self.tokens,prompt=self.prompt,first_ms=self.ttft,finish=self.finish)
+                        loop_info=self.loop_info,tokens=self.tokens,prompt=self.prompt,first_ms=self.ttft,finish=self.finish)
 
 class Tap:
     """Observe bytes without delaying delivery until the end of the stream."""

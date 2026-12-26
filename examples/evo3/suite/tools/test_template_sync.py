@@ -27,12 +27,20 @@ with tempfile.TemporaryDirectory() as tmp,patch.object(lan,'ROOT',Path(tmp)),pat
   presets.save_document(cfg,doc)
   cs.adjust(app,remote)
   models=cs.profile(app)[-1]
+  assert [v['id'] for v in models[key]['variants']]==['Default (Template)','auto','minimal','low','medium','high','xhigh','max']
+  assert models[key]['variants'][0]['body']['reasoning_effort'] is None
+  assert models[key]['variants'][-1]['body']['reasoning_effort']=='max'
+  assert not cs.adjust(app,remote)[1]
   assert models['demo']['name']=='Revisione' and models[key]['name']=='Sviluppo web'
   assert models[key]['limit']['context']==131072 and 'SERVER ONLY' not in profile.read_text()
   doc['presets'][1]['name']='Debug JS'
   presets.save_document(cfg,doc)
   cs.adjust(app,remote)
   assert cs.profile(app)[-1][key]['name']=='Debug JS'
+  doc['presets'][1]['settings'].update(think='off',reasoning_effort='auto')
+  presets.save_document(cfg,doc)
+  assert cs.adjust(app,remote)[1]
+  assert [v['id'] for v in cs.profile(app)[-1][key]['variants']]==['Default (Template)']
   doc['presets'].pop()
   presets.save_document(cfg,doc)
   cs.adjust(app,remote)

@@ -145,37 +145,56 @@ export function createPerformance({state,values,apply,hybrid,setView}){
      const scope=[t("Result rate and excerpts exclude cache hits."),count<20?t("p95 appears after 20 NPU searches."):""].filter(Boolean).join(" ");
      put("scope",scope+(count>2048?" "+t("Latency uses the latest 2,048 NPU searches."):""));
      const methods={npu:"NPU + FAISS",fts5:"FTS5",cache:t("Cache")};
-     const series=stats.series||[],holder=el("activity");
-     const key=JSON.stringify([locale(),series]);
-     if(holder.dataset.key!==key){
-       const end=Math.max(1,...series.map(p=>p.npu+p.fts5+p.cache));
-       const column=(row,i)=>{
-         const col=document.createElement("div"),bar=document.createElement("div"),txt=document.createElement("span");
-         col.className="activity-col";bar.className="activity-bar";
-         const total=row.npu+row.fts5+row.cache;
-         col.title=date(row.at,true)+" · "+Object.entries(methods).map(([k,label])=>label+" "+row[k]).join(" · ");
-         col.setAttribute("aria-label",col.title);col.setAttribute("role","img");
-         const value=document.createElement("strong");
-         value.textContent=total?fmt(total):"";
-         bar.append(value);
-         for(const k of ["cache","fts5","npu"]){
-           if(!row[k])continue;
-           const block=document.createElement("span");
-           block.className="bar-"+k;
-           block.style.height=(104*row[k]/end)+"px";
-           bar.append(block);
-         }
-         txt.textContent=date(row.at,true);txt.className="bar-time"+(i%7===0?" anchor":"");
-         col.append(bar,txt);return col;
-       };
-       holder.replaceChildren(...series.map(column));
-       el("activity-legend").replaceChildren(...Object.entries(methods).map(([k,label])=>{
-         const item=document.createElement("span"),swatch=document.createElement("i");
-         swatch.className="bar-"+k;
-         item.append(swatch,document.createTextNode(label));return item;
-       }));
-       holder.dataset.key=key;
+     const draw=(id,series,methods)=>{
+       const holder=el(id),keys=Object.keys(methods);
+       const sum=row=>keys.reduce((n,k)=>n+row[k],0);
+       const key=JSON.stringify([locale(),series]);
+       if(holder.dataset.key!==key){
+         const end=Math.max(1,...series.map(p=>sum(p)));
+         const column=(row,i)=>{
+           const col=document.createElement("div"),bar=document.createElement("div"),txt=document.createElement("span");
+           col.className="activity-col";bar.className="activity-bar";
+           const total=sum(row);
+           col.title=date(row.at,true)+" · "+Object.entries(methods).map(([k,label])=>label+" "+row[k]).join(" · ");
+           col.setAttribute("aria-label",col.title);col.setAttribute("role","img");
+           const value=document.createElement("strong");
+           value.textContent=total?fmt(total):"";
+           bar.append(value);
+           for(const k of keys.slice().reverse()){
+             if(!row[k])continue;
+             const block=document.createElement("span");
+             block.className="bar-"+k;
+             block.style.height=(104*row[k]/end)+"px";
+             bar.append(block);
+           }
+           txt.textContent=date(row.at,true);txt.className="bar-time"+(i%7===0?" anchor":"");
+           col.append(bar,txt);return col;
+         };
+         holder.replaceChildren(...series.map(column));
+         el(id+"-legend").replaceChildren(...Object.entries(methods).map(([k,label])=>{
+           const item=document.createElement("span"),swatch=document.createElement("i");
+           swatch.className="bar-"+k;
+           item.append(swatch,document.createTextNode(label));return item;
+         }));
+         holder.dataset.key=key;
+       }
+     };
+     draw("activity",stats.series||[],methods);
+     if(!el("remote-activity")){
+       const title=document.createElement("h3"),plot=document.createElement("div"),legend=document.createElement("div");
+       title.id="pf-remote-title";plot.id="pf-remote-activity";legend.id="pf-remote-activity-legend";
+       el("remote-table").before(title,plot,legend);
      }
+     put("remote-title",t("Remote searches per minute"));
+     // Older servers only expose the last 32 calls, including indexing.
+     const buckets=new Map((stats.series||[]).map(({at})=>[at,{at,tool:0,guard:0,prefetch:0,legacy:0}]));
+     for(const r of remote.recent||[]){
+       const row=buckets.get(Math.floor(r.at/60)*60);
+       if(row && r.ok && ["tool","guard","prefetch","legacy"].includes(r.kind))row[r.kind]++;
+     }
+     draw("remote-activity",remote.series||Array.from(buckets.values()),{
+       tool:t(labels.tool),guard:t(labels.guard),prefetch:t(labels.prefetch),legacy:t(labels.legacy)
+     });
      table("retrieval",["Time","Trigger","Source","Results","Duration"],(stats.recent||[]).map(r=>[date(r.at),t(r.kind==="tool"?"Model":r.kind==="manual"?"Manual":"Automatic"),methods[r.source],fmt(r.hits),fmt(r.ms," ms")]));
    }
  }

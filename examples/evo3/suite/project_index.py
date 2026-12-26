@@ -279,6 +279,13 @@ def fill(root,hot,encode,check,dirty):
                 added.extend(pairs)
         return counts(db)
 
+def exact_matches(db,vector,cap):
+    # The same normalized NPU vectors as FAISS, streamed from the workspace DB.
+    import heapq
+    rows=db.execute('SELECT id,vec FROM chunks WHERE vec IS NOT NULL')
+    ranked=((sum(x*y for x,y in zip(vector,VECTOR.unpack(blob))),i) for i,blob in rows)
+    return [i for _,i in heapq.nlargest(cap,ranked)]
+
 def search(root,query,k,hot,vector,trace=None):
     fs=Files(root)
     scores={}
@@ -298,6 +305,16 @@ def search(root,query,k,hot,vector,trace=None):
             except Exception as exc:
                 hot.discard(root)
                 print('FAISS:',exc,flush=True)
+            if trace is not None and trace.get('remote_index') and not semantic:
+                status=counts(db)
+                if status['vectors']:
+                    hot.discard(root)
+                    semantic=exact_matches(db,vector,cap)
+                    trace['exact']=len(semantic)
+                elif not status['chunks']:
+                    trace['empty_index']=True
+                else:
+                    trace['reason']='vectors_pending'
         candidates={}
         overlap=0
         for i in dict.fromkeys(lexical+semantic):

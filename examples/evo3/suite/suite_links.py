@@ -14,7 +14,7 @@ DESKTOP=Path(os.environ['LOCALAPPDATA'])/'Programs/ai.opencode.desktop/opencode-
 X2=Path(os.environ['LOCALAPPDATA'])/'Gufo-EVO-X2'
 PROJECTS=HOME/'Documents/OpenCode'
 BANK=ROOT/'Banco'/'Studio'
-BUNDLE_VERSION='3.0.0-rc.11'
+BUNDLE_VERSION='3.0.0-rc.12'
 
 def bank_file():
     if PORTABLE:return BANK/'studio.py'
@@ -123,6 +123,34 @@ def discover(config):
         presets.save_document(config,doc)
     return sum(Path(r['settings']['model']).is_file() for r in rows)
 
+EFFORTS=('minimal','low','medium','high','xhigh','max')
+TEMPLATE_VARIANT='Default (Template)'
+
+def reasoning_profile(settings):
+    family=settings['model_family']
+    enabled=settings.get('think')!='off' and family!='qwen3moe_42b'
+    # The native Chat API accepts concrete efforts only. Resolve the family's
+    # automatic choice separately from inheriting the launch template.
+    auto='xhigh' if family in ('qwen38_27b','qwen38_flash_next') else 'high'
+    return dict(enabled=enabled,default=settings.get('reasoning_effort','auto'),auto=auto)
+
+
+def reasoning_variants(model,profile=None,desktop=True):
+    if profile is None:  # Older paired servers only publish the model ID.
+        key=model.casefold()
+        profile=dict(enabled=not key.startswith('qwen3-coder-42b'),
+                     auto='xhigh' if key.startswith(('qwen3.8','qwen38')) else 'high')
+    if not isinstance(profile,dict) or type(profile.get('enabled')) is not bool or profile.get('auto') not in EFFORTS:
+        raise ValueError('Invalid template reasoning metadata')
+    values=[(TEMPLATE_VARIANT,None)]
+    if profile['enabled']:
+        values.append(('auto',profile['auto']))
+        values.extend((effort,effort) for effort in EFFORTS)
+    if desktop:
+        return [dict(id=label,body=dict(reasoning_effort=effort)) for label,effort in values]
+    return {label:({} if effort is None else dict(reasoningEffort=effort)) for label,effort in values}
+
+
 def sync_provider(app):
     import presets
     doc=presets.load_document(app.settings_file)
@@ -138,7 +166,7 @@ def sync_provider(app):
     if 'gufo-evox3' not in user.get('providers',{}):return
     prior=user.get('model','')
     if prior and not str(prior).startswith('gufo-evox3/'):return
-    if prior and prior.split('/',1)[1] in user['providers']['gufo-evox3']['models']:return
+    if prior and prior.split('/',1)[1].split('#',1)[0] in user['providers']['gufo-evox3']['models']:return
     if path.read_text('utf-8-sig')!=text:raise ValueError('OpenCode configuration changed.')
     edited=app.put(text,['model'],'gufo-evox3/'+v['served_model_name'])
     app.parse(edited)

@@ -617,7 +617,7 @@ export function createSettingsForm(initial, families, modes, onEdit, initialExte
   return { values, apply, setExtensions, update, valid() {
     if (element.checkValidity()) return true;
     const input = element.querySelector("input:invalid, select:invalid, textarea:invalid");
-    if(input.id==="prompt-body")throw new Error(input.validationMessage);
+    if(input.id==="prompt-body"||input.id==="negative-body")throw new Error(input.validationMessage);
     const label = input.labels?.[0];
     const row = input.closest?.("[data-adapter-row]");
     let field;

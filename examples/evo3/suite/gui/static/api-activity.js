@@ -1,8 +1,24 @@
 import {$,api} from "./api.js";
 import {t,locale} from "./i18n.js";
 
+export function drawLoop(node,info){
+ const it=locale()==="it";
+ const labels=it?{clear:"Attivo",watch:"Verifica con script",script:"Risultati diversi · Verifica con script",progress:"Risultati diversi · Valutazione progressi",review:"Cambio strategia",stop:"Risposta senza strumenti",text:"Testo ripetuto fermato",reasoning:"Ragionamento ripetuto fermato"}:
+   {clear:"Active",watch:"Script check",script:"Different results · Script check",progress:"Different results · Progress check",review:"Reassessing",stop:"Answer without tools",text:"Repeated text stopped",reasoning:"Repeated reasoning stopped"};
+ const state=info?.state;
+ node.hidden=!state;
+ if(!state)return;
+ const detail=info.cycles?" · "+info.cycles+" × "+info.period+((state==="text"||state==="reasoning")?(it?" parole":" words"):(it?" chiamate":" calls")):"";
+ node.textContent="Anti-loop · "+labels[state]+detail;
+ node.style.color=state==="stop"?"var(--danger-ink)":state==="clear"?"var(--muted)":"var(--ink)";
+ node.style.fontWeight=state==="clear"?"500":"650";
+ node.title=it?"Due cicli suggeriscono uno script, tre richiedono una verifica dei progressi. Solo quattro cicli con azioni e risultati identici sospendono gli strumenti per una risposta.":"Two cycles suggest a script, three prompt a progress check. Only four identical action and result cycles pause tools for one answer.";
+}
 export function createActivity(state,hybrid){
  const view=$("pf-api"),box=$("api-output"),list=$("api-calls"),hold=$("api-hold"),copy=$("api-copy");
+ const indicator=document.createElement("span");
+ indicator.setAttribute("role","status");
+ $("api-count").after(indicator);
  const last=$("api-latest"),alert=$("api-alert");
  let active=false,paused=false,pinned="",reading="",data=null,pending=false,timer,copyTimer;
  const local=["localhost","127.0.0.1","[::1]"].includes(location.hostname);
@@ -81,6 +97,7 @@ export function createActivity(state,hybrid){
  function draw(){
    if(!data)return;
    const selected=data.rows.find(r=>r.id===data.selected);
+   drawLoop(indicator,selected?.loop_info);
    $("api-empty").hidden=!!data.rows.length;
    text($("api-count"),t("{count} running",{count:num(data.rows.filter(r=>r.phase==="running").length)}));
    const ids=new Set(data.rows.map(r=>"call-"+r.id));

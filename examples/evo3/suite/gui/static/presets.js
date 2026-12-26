@@ -13,39 +13,52 @@ export function createPresets(initial, form, action, onChange, devices) {
   function selected() { return document.presets.find((preset) => preset.id === selectedId); }
   function savedValues() { return { ...selected().settings, ...document.launcher }; }
   const local=globalThis.document.querySelector('meta[name="gufo-token"]').content!=="lan";
+  const npuSearch=$("template-npu-search");
   const body=$("prompt-body"),enabled=$("prompt-enabled"),model=$("model-select");
   const modelKey=row=>row.settings.model.replaceAll("\\","/").toLowerCase();
-  const savedPrompt=()=>selected().prompt||{text:"",enabled:false};
-  const promptData=()=>local?{prompt:{text:body.value,enabled:enabled.checked}}:{};
-  const promptDirty=()=>local&&(body.value!==savedPrompt().text||enabled.checked!==savedPrompt().enabled);
+  const fields=["prompt","negative"].map(id=>({
+    id,area:$(id+"-body"),toggle:$(id+"-enabled"),
+    saved:()=>(id==="prompt"?selected().prompt:selected().prompt?.negative)??{text:"",enabled:false}
+  }));
+  const read=({area,toggle})=>({text:area.value,enabled:toggle.checked});
+  const promptData=()=>local?{prompt:{...read(fields[0]),negative:read(fields[1])}}:{};
+  const promptDirty=()=>local&&fields.some(({area,toggle,saved})=>area.value!==saved().text||toggle.checked!==saved().enabled);
   $("template-prompt").hidden=!local;
-  body.addEventListener("input",()=>{enabled.checked=!!body.value.trim()});
   function showPrompt(){
-    body.value=savedPrompt().text;enabled.checked=savedPrompt().enabled;
+    npuSearch.checked=selected().npu_search!==false;
+    for(const {area,toggle,saved} of fields){
+      area.value=saved().text;toggle.checked=saved().enabled;
+    }
   }
   showPrompt();
   function promptState(){
-    $("prompt-state").textContent=selected().name+" · "+t(enabled.checked?"On":"Off");
-    $("prompt-count").textContent=body.value.length.toLocaleString(locale())+" / "+(4096).toLocaleString(locale());
-    $("prompt-clear").disabled=!body.value&&!enabled.checked;
-    body.setCustomValidity(enabled.checked&&!body.value.trim()?t("Enter instructions or turn off the prompt."):"");
+    $("prompt-state").textContent=selected().name+" · System "+t(enabled.checked?"On":"Off")+" · Negative "+t(fields[1].toggle.checked?"On":"Off");
+    for(const {id,area,toggle} of fields){
+      $(id+"-count").textContent=area.value.length.toLocaleString(locale())+" / "+area.maxLength.toLocaleString(locale());
+      $(id+"-clear").disabled=!area.value&&!toggle.checked;
+      area.setCustomValidity(toggle.checked&&!area.value.trim()?t("Enter instructions or turn off the prompt."):"");
+    }
   }
-  function updatePrompt(value){
-    body.value=value;enabled.checked=!!value;
-    body.dispatchEvent(new Event("input",{bubbles:true}));
-    body.focus();
+  function updatePrompt(value,area=body){
+    area.value=value;
+    area.dispatchEvent(new Event("input",{bubbles:true}));
+    area.focus();
   }
-  $("prompt-clear").onclick=()=>updatePrompt("");
+  for(const {id,area,toggle} of fields){
+    area.addEventListener("input",()=>{toggle.checked=!!area.value.trim();promptState()});
+    toggle.addEventListener("change",promptState);
+    $(id+"-clear").onclick=()=>updatePrompt("",area);
+  }
   for(const [id,value] of [
     ["coding","Inspect the relevant code before editing. Prefer small, focused edits. Verify changes with targeted tests and report what you could not verify."],
     ["loop","If two attempts produce the same result, stop repeating them. Check the latest evidence and choose a different approach. Write large files in small, verifiable steps. Never repeat a block merely to extend output."]
   ])$("prompt-"+id).onclick=()=>{
     const next=[body.value.trimEnd(),value].filter(Boolean).join("\n\n");
-    if(next.length<=4096&&!body.value.includes(value))updatePrompt(next);
+    if(next.length<=body.maxLength&&!body.value.includes(value))updatePrompt(next);
   };
   $("new-template").hidden=!local;
   let activeGroup=null;
-  function dirty() { return promptDirty() || devices.dirty() || !sameSettings(form.values(), savedValues()); }
+  function dirty() { return npuSearch.checked!==(selected().npu_search!==false) || promptDirty() || devices.dirty() || !sameSettings(form.values(), savedValues()); }
 
   function render() {
     promptState();
@@ -73,7 +86,7 @@ export function createPresets(initial, form, action, onChange, devices) {
   }
 
   async function change(request) {
-    if(request.action==="save"||request.action==="create")Object.assign(request,promptData());
+    if(request.action==="save"||request.action==="create")Object.assign(request,promptData(),{npu_search:npuSearch.checked});
     const result = await api("presets", { ...request, revision: document.revision });
     document = result.document;
     hasSaved = true;
@@ -166,7 +179,7 @@ export function createPresets(initial, form, action, onChange, devices) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     if (headers.has("X-Gufo-Export-Warning")) {
-      notice("Presets backed up: {count}. Unsaved form edits are not included. This backup is too large to import in one request (over 1 MiB); the download is still complete.",
+      notice("Presets backed up: {count}. Unsaved form edits are not included. This backup is too large to import in one request (over 16 MiB); the download is still complete.",
         false, { count: backup.presets.length });
     } else {
       notice("Presets backed up: {count}. Unsaved form edits are not included.", true, { count: backup.presets.length });

@@ -91,7 +91,7 @@ def refresh_profile():
                 user.get('providers',{}).get(provider_id,{}).get('name')==label):
                 write_profile(*args,folder=global_path.parent)
 
-def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None,remote_names=None):
+def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None,remote_names=None,remote_reasoning=None):
     if not re.fullmatch(r'[A-Za-z0-9._-]+',name) or ctx<0 or out==0 or out < -1:
         raise ValueError('Verifica nome API e limiti di contesto e output.')
     folder=folder or config_dir()
@@ -118,12 +118,14 @@ def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None,re
     provider={'name':label,'models':{}}
     rows=dict(remote_rows or {})
     names=dict(remote_names or {})
+    reasoning=dict(remote_reasoning or {})
     if remote_rows is None:
         doc=presets.load_document(settings_file)
         for entry in doc['presets']:
             v=presets.resolved_settings(doc,entry['id'])
             if not Path(v['model']).is_file():continue
             names[v['served_model_name']]=entry['name']
+            reasoning[v['served_model_name']]=suite_links.reasoning_profile(v)
             rows[v['served_model_name']]=(v['context'],v['max_tokens'],hybrid.accepts_images(v))
     rows[name]=(ctx,out,rows[name][2] if name in rows else vision)
     for name,(ctx,out,vision) in rows.items():
@@ -132,6 +134,7 @@ def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None,re
             model['limit']={'context':ctx,'output':ctx if out==-1 else min(ctx,out)}
             if out==-1: model['limit']['input']=ctx
         inputs=['text','image'] if vision else ['text']
+        model['variants']=suite_links.reasoning_variants(name,reasoning.get(name),version=='2')
         provider['models'][name]=model
         if version=='2':
             # Gufo chat accepts null for omitted limits. Keep capacity metadata positive.

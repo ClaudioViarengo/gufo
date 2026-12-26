@@ -1,3 +1,4 @@
+import {drawLoop} from "./api-activity.js";
 import { $,api } from "./api.js";
 import { t,text,locale,rawText } from "./i18n.js";
 
@@ -18,6 +19,10 @@ function buildOptions(node,rows,value){
 export async function createHybrid(onEdit){
  let [state,turbo,timeout]=await Promise.all([api("hybrid"),api("turbo"),api("performance/vision")]);
  let current,mode,initialMode,pending=false,serial=0;
+ const indicator=document.createElement("small");
+ indicator.setAttribute("role","status");
+ indicator.id="gufo-loop-status";
+ $("active-device").after(indicator);
  const workload=el("mode"),idle=$("evo-idle"),profile=$("tb-mode");
  const chosen=()=>selected(state.presets,current);
  const matches=()=>state.chat.model && state.chat.model===chosen()?.model;
@@ -33,6 +38,7 @@ export async function createHybrid(onEdit){
    render();
  }
  function render(){
+   drawLoop(indicator,state.loop_info);
    const p=chosen();if(!p)return;
    const spec=$("speculative").value;
    const caps=Object.keys(p.modes);

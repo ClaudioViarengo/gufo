@@ -32,18 +32,19 @@ from setup_manager import RESTART_EXIT_CODE, SetupJobManager
 
 # A backup of 100 presets exceeds the small default request limit.
 REQUEST_MAX_BYTES = 32768
-IMPORT_MAX_BYTES = 1024 * 1024
+SAVE_MAX_BYTES = 256 * 1024
+IMPORT_MAX_BYTES = 16 * 1024 * 1024
 
 
 def _request_limit(operation, limit=REQUEST_MAX_BYTES):
-    size = "1 MiB" if limit == IMPORT_MAX_BYTES else "32 KiB"
+    size = "16 MiB" if limit == IMPORT_MAX_BYTES else f"{limit//1024} KiB"
     return {"bytes": limit, "message": f"{operation} is too large. The limit is {size} ({limit} bytes)."}
 
 
 REQUEST_LIMITS = {
     "preview": _request_limit("Preview request"),
     "start": _request_limit("Start request"),
-    "presets": _request_limit("Save request"),
+    "presets": _request_limit("Save request", SAVE_MAX_BYTES),
     "presets/import": _request_limit("Preset import request", IMPORT_MAX_BYTES),
 }
 
@@ -339,6 +340,7 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
     @app.post("/api/presets")
     def save():
         nonlocal document, load_error
+        request.max_content_length = SAVE_MAX_BYTES
         with action_lock:
             if app.config.get("INSTALLING"):abort(409,"Model preparation in progress")
             data=request.get_json()
@@ -363,7 +365,7 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
             response = jsonify(backup)
             if len(compact) > IMPORT_MAX_BYTES:
                 response.headers["X-Gufo-Export-Warning"] = (
-                    "This backup is too large to import in one request (over 1 MiB). "
+                    "This backup is too large to import in one request (over 16 MiB). "
                     "The download itself is complete."
                 )
             return response

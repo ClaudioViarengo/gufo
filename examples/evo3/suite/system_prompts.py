@@ -1,4 +1,12 @@
 """Apply only the prompt saved in the selected model template."""
+def instructions(pref):
+    parts=[pref['text']] if pref.get('enabled') else []
+    negative=pref.get('negative',{})
+    if negative.get('enabled'):
+        parts.append('Avoid the following behaviors and content:\n'+negative['text'])
+    return '\n\n'.join(parts)
+
+
 def inject(body, field, prompt):
     if not prompt or field not in ('messages','input'):
         return False

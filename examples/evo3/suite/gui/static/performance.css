@@ -272,7 +272,7 @@ h1{font-size:25px}h2{font-size:17px}h3{font-size:15px}
  .preset-menu .menu-items{right:-93px}
 }
 
-#performance-view #pf-activity{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));position:relative;overflow:visible;scrollbar-gutter:auto}
+#performance-view :is(#pf-activity,#pf-remote-activity){display:grid;grid-template-columns:repeat(15,minmax(0,1fr));position:relative;overflow:visible;scrollbar-gutter:auto}
 .activity-col{display:flex;flex-direction:column;align-items:center;min-width:0}
 .activity-bar{width:100%;height:138px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:flex-end}
 .activity-bar strong{font-weight:550;font-size:12px;padding:0 0 4px}
@@ -283,8 +283,8 @@ h1{font-size:25px}h2{font-size:17px}h3{font-size:15px}
 :root[data-theme="dark"] .bar-npu{background:#8fc5ff}
 :root[data-theme="dark"] .bar-fts5{background:#efbc8e}
 :root[data-theme="dark"] .bar-cache{background:#85d5ae}
-#pf-activity-legend{display:flex;justify-content:center;gap:12px 25px;align-items:center;flex-wrap:wrap;font-size:12px;margin:17px 0 0}
-#pf-activity-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+:is(#pf-activity-legend,#pf-remote-activity-legend){display:flex;justify-content:center;gap:12px 25px;align-items:center;flex-wrap:wrap;font-size:12px;margin:17px 0 0}
+:is(#pf-activity-legend,#pf-remote-activity-legend) i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
 @media(max-width:780px){.bar-time:not(.anchor){visibility:hidden}.activity-bar strong{font-size:10px}}
 @media(max-width:580px){#pf-nav{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}#pf-info{grid-column:1/-1}#performance-view .facts{grid-template-columns:1fr 1fr;gap:14px}}
 
@@ -299,7 +299,7 @@ h1{font-size:25px}h2{font-size:17px}h3{font-size:15px}
 .tuning{order:6}
 #live-adapters{order:7}
 .bar-time{white-space:nowrap;overflow-wrap:normal}
-#performance-view #pf-activity{padding:0 6px}
+#performance-view :is(#pf-activity,#pf-remote-activity){padding:0 6px}
 #performance-view td,#performance-view th{padding:9px 10px}
 #performance-view tr>:first-child{padding-left:0}
 #performance-view tr>:last-child{padding-right:0}
@@ -376,3 +376,7 @@ h1{font-size:25px}h2{font-size:17px}h3{font-size:15px}
 #pf-api #api-calls [aria-pressed=true] small{color:inherit}
 #x3-follow{margin-top:8px}
 @media(max-width:580px){#pf-nav button:last-of-type{grid-column:1/-1}}
+
+.bar-tool{background:#286ab4}.bar-guard{background:#178477}
+.bar-prefetch{background:#bf772a}.bar-legacy{background:#9264c2}
+#pf-remote-activity-legend{margin-bottom:18px}

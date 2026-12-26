@@ -131,6 +131,7 @@ class RemoteEncoder:
 
 
 class ClientIndex(ps.Service):
+    remote_index = True
     lookup_wait = 12
     io_wait = 4
 
@@ -195,7 +196,10 @@ class ClientIndex(ps.Service):
 
     def work(self,p):
         self.encoder.trigger.project=self.project_key(p.root)
-        try:return super().work(p)
+        try:
+            super().work(p)
+            # The remote encoder can embed an explicit query even if there are no documents.
+            if p.stats.get('chunks')==0:self.encoder.ensure(self.manager,lambda:self.check(p))
         finally:del self.encoder.trigger.project
 
     def lookup(self,data):
@@ -244,6 +248,13 @@ class Network(ThreadingHTTPServer):
             sock.close()
         finally:
             self.slots.release()
+
+
+def search_policy(info,model):
+    if not isinstance(model,str) or not model:raise ValueError("Missing template")
+    names=info.get('names',{})
+    key=model if model in info['models'] else next((k for k,v in names.items() if v==model),None)
+    return info.get('npu_search',{}).get(key,True) is not False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -325,6 +336,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,dict(forgotten=True))
             if local_search:
                 if self.path == PROJECT:
+                    if data.get('action')=='policy':
+                        info=s.remote.request(PROFILE,timeout=3)
+                        return self.reply(200,dict(npu_search=search_policy(info,data.get('model'))))
                     return self.reply(200, s.index.lease(data))
                 return self.reply(200, s.index.lookup(data))
             texts = data['input']
@@ -376,16 +390,20 @@ def serve(index, catalog, api_key):
     threading.Thread(target=web.serve_forever, daemon=True).start()
     return web
 def catalog():
-    import presets
+    import presets,suite_links
     doc = presets.load_document(ROOT / 'launcher-coding.json')
     result = {}
     names = {}
+    searches = {}
+    reasoning = {}
     for p in doc['presets']:
         v = presets.resolved_settings(doc, p['id'])
         if Path(v['model']).is_file():
             names[v['served_model_name']]=p['name']
+            searches[v['served_model_name']]=p.get('npu_search',True)
+            reasoning[v['served_model_name']]=suite_links.reasoning_profile(v)
             result[v['served_model_name']] = [v['context'], v['max_tokens'], h.accepts_images(v)]
-    return dict(models=result,names=names,revision=semantic.REVISION)
+    return dict(models=result,names=names,npu_search=searches,reasoning=reasoning,revision=semantic.REVISION)
 
 
 def sync(app, remote):
@@ -400,7 +418,7 @@ def sync(app, remote):
                 type(out) is not int or type(vision) is not bool):
             raise ValueError('Invalid model metadata')
     first = next(iter(rows))
-    app.write_profile(first, 18090, *rows[first], folder=app.suite_links.CONFIG, remote_rows=rows,remote_names=info.get("names",{}))
+    app.write_profile(first, 18090, *rows[first], folder=app.suite_links.CONFIG, remote_rows=rows,remote_names=info.get("names",{}),remote_reasoning=info.get("reasoning",{}))
     print(f'OpenCode: {len(rows)} models, {sum(m[2] for m in rows.values())} Vision', flush=True)
 
 

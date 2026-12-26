@@ -1,5 +1,6 @@
 """Per-request reasoning budget for the local Gufo gateway."""
 import collections
+import hashlib
 import read_window
 import json
 from pathlib import Path
@@ -9,6 +10,103 @@ import time
 STUDIO=Path(__file__).resolve().parent/'cache/studio-reasoning.json'
 READS={'read','grep','glob','skill','list','search','gufo_search_project'}
 WRITES={'write','edit','apply_patch','multiedit','patch','create_file'}
+
+def tool_cycle(messages):
+    """Compare actions and full outcomes separately within the current user turn."""
+    clear=dict(state='clear',period=0,cycles=0)
+    if not isinstance(messages,list):return clear
+    pending={}
+    tail=collections.deque(maxlen=128)
+    def digest(value):
+        data=json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=True)
+        return hashlib.blake2b(data.encode(),digest_size=16).digest()
+    for pos,m in enumerate(messages[-512:]):
+        if not isinstance(m,dict):continue
+        role=m.get('role')
+        typ=m.get('type')
+        if role=='user':
+            pending.clear()
+            tail.clear()
+        elif role=='assistant' or typ=='function_call':
+            calls=m.get('tool_calls') if role=='assistant' else [m]
+            if not isinstance(calls,list):continue
+            for c in calls:
+                if not isinstance(c,dict):continue
+                key=c.get('call_id') or c.get('id')
+                fn=c.get('function',c)
+                if isinstance(key,str) and isinstance(fn,dict):pending[key]=(pos,fn)
+        elif role=='tool' or typ=='function_call_output':
+            key=m.get('tool_call_id') or m.get('call_id')
+            pair=pending.pop(key,None) if isinstance(key,str) else None
+            if not pair:
+                tail.clear()
+                continue
+            turn,fn=pair
+            name=fn.get('name')
+            output=m.get('content',m.get('output'))
+            if not isinstance(name,str) or not name or output is None:
+                tail.clear()
+                continue
+            args=fn.get('arguments')
+            if isinstance(args,str):
+                try:args=json.loads(args)
+                except (ValueError,RecursionError):pass
+            tail.append((turn,digest([name,args]),digest([output,m.get('is_error'),m.get('status')])))
+    if pending or len(tail)<2:return clear
+    actions=[x[1] for x in tail]
+    results=[x[2] for x in tail]
+    # Use the shortest action period. Alternating outputs of one repeated command
+    # must not be interpreted as an identical two-command cycle.
+    for width in range(1,min(32,len(actions)//2)+1):
+        block=actions[-width:]
+        n=1
+        while (n+1)*width<=len(actions) and actions[-(n+1)*width:-n*width]==block:
+            n+=1
+        if n<2:continue
+        if len({tail[-i*width][0] for i in range(1,n+1)})<n:continue
+        identical=1
+        while identical<n and results[-(identical+1)*width:-identical*width]==results[-width:]:
+            identical+=1
+        # Changing results are advisory only, even after many iterations.
+        if identical>=4:state='stop'
+        elif identical==n:state='review' if n==3 else 'watch'
+        else:state='progress' if n>=3 else 'script'
+        return dict(state=state,period=width,cycles=n,identical=identical)
+    return clear
+
+
+SCRIPT_CHECK=(
+    "For repeated checks, use an existing test or consolidate authorized, repeatable observations "
+    "into a single bounded verification script if appropriate. Reuse existing data first. "
+    "Specify a timeout, maximum attempts and exit criteria. Compare complete results, preserve "
+    "differences and return a compact report with outcomes, deltas, errors and attempt count. "
+    "Do not automate side effects, bypass permissions or perform operations outside the user request."
+)
+PROGRESS_CHECK=(
+    "Compare the latest outcomes to the goal. State what changed and how it affects the next decision. "
+    "Continue useful work when new evidence warrants it. If there is no measurable progress, "
+    "choose an alternative hypothesis and a test that can distinguish it. Do not rewrite unchanged files."
+)
+
+
+def supervision(loop,tools):
+    state=loop['state']
+    if state=='stop':return ''
+    if state=='clear':
+        # Only agent requests with execution tools need the baseline instruction.
+        if not isinstance(tools,list):return ''
+        for tool in tools:
+            if not isinstance(tool,dict):continue
+            fn=tool.get('function',tool)
+            if isinstance(fn,dict) and fn.get('name') in ('shell','execute','bash','powershell'):
+                return SCRIPT_CHECK
+        return ''
+    changed=state in ('script','progress')
+    notice=('Repeated actions produced different outcomes. Keep useful operations available. '
+            if changed else 'GUFO detected repeated actions with identical results. ')
+    return notice+SCRIPT_CHECK+(' '+PROGRESS_CHECK if state in ('review','progress') else '')
+
+
 
 def history(messages):
     """Assess only completed tools in this turn. Never persist text or reasoning."""

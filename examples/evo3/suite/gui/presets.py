@@ -43,12 +43,21 @@ def validate_name(name):
 
 
 def checked_prompt(value):
+    if not isinstance(value,dict):raise ValueError('Invalid template prompt.')
+    main=value.copy()
+    negative=main.pop('negative',None)
+    result=_prompt_field(main)
+    if 'negative' in value:result['negative']=_prompt_field(negative)
+    return result
+
+
+def _prompt_field(value):
     if not isinstance(value,dict) or set(value)!={'enabled','text'}:
         raise ValueError('Invalid template prompt.')
     text=value['text']
-    if (type(value['enabled'])!=bool or not isinstance(text,str) or len(text)>4096 or
+    if (type(value['enabled'])!=bool or not isinstance(text,str) or len(text)>8000 or
             '\0' in text or (value['enabled'] and not text.strip())):
-        raise ValueError('Enter the system prompt or disable it. Maximum 4096 characters.')
+        raise ValueError('Enter the prompt or disable it. Maximum 8000 characters.')
     return dict(enabled=value['enabled'],text=text)
 
 
@@ -71,8 +80,9 @@ def validate_document(document):
     result = deepcopy(document)
     ids, names = set(), set()
     for preset in result["presets"]:
-        if not isinstance(preset, dict) or set(preset)-{"prompt"} != {"id", "name", "settings"}:
+        if not isinstance(preset, dict) or set(preset)-{"prompt","npu_search"} != {"id", "name", "settings"}:
             raise ValueError("Invalid preset.")
+        if type(preset.get("npu_search",True)) is not bool:raise ValueError("Invalid NPU search setting.")
         if "prompt" in preset:preset["prompt"]=checked_prompt(preset["prompt"])
         preset_id = preset["id"]
         if not isinstance(preset_id, str) or not preset_id or len(preset_id) > 80 or preset_id in ids:
@@ -183,7 +193,7 @@ def import_presets(document, request):
         raise ValueError(f"Importing {len(incoming)} presets would exceed the limit of {MAX_PRESETS}.")
     names = {preset["name"].casefold() for preset in result["presets"]}
     for item in incoming:
-        if not isinstance(item, dict) or set(item)-{"prompt"} != {"name", "settings"}:
+        if not isinstance(item, dict) or set(item)-{"prompt","npu_search"} != {"name", "settings"}:
             raise ValueError("Invalid preset in the backup file.")
         name = validate_name(item["name"])
         if not isinstance(item["settings"], dict):
@@ -198,6 +208,7 @@ def import_presets(document, request):
         if any(p["settings"]["served_model_name"]==values["served_model_name"] for p in result["presets"]):
             values["served_model_name"]="template-"+uuid.uuid4().hex[:16]
         result["presets"].append({"id": uuid.uuid4().hex, "name": name,
+                                  **({"npu_search":item["npu_search"]} if "npu_search" in item else {}),
                                   **({"prompt":checked_prompt(item["prompt"])} if "prompt" in item else {}),
                                   "settings": {key: value for key, value in values.items()
                                                if key not in LAUNCHER_FIELDS}})
@@ -207,7 +218,7 @@ def import_presets(document, request):
 
 def change_preset(document, request):
     """Return a validated copy. The caller persists it before replacing live state."""
-    if not isinstance(request, dict) or set(request) - {"action", "id", "name", "settings", "revision", "prompt"}:
+    if not isinstance(request, dict) or set(request) - {"action", "id", "name", "settings", "revision", "prompt", "npu_search"}:
         raise ValueError("Invalid preset request.")
     if type(request.get("revision")) is not int or request["revision"] != document["revision"]:
         raise ValueError("Presets changed in another tab. Reload before saving.")
@@ -220,6 +231,7 @@ def change_preset(document, request):
         preset = find_preset(result, request.get("id"))
     if action in ("save", "create"):
         values = validate_settings(request.get("settings"))
+        if "npu_search" in request:preset["npu_search"]=request["npu_search"]
         if "prompt" in request:preset["prompt"]=checked_prompt(request["prompt"])
         # Every saved profile is independently addressable by OpenCode.
         api = values["served_model_name"]

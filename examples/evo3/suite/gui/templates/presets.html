@@ -38,7 +38,14 @@
       <button type="button" id="prompt-loop">Anti-loop</button>
       <button type="button" id="prompt-clear" data-i18n="Clear prompt">Clear prompt</button>
     </div>
-    <textarea id="prompt-body" rows="4" maxlength="4096" aria-label="System Prompt" data-i18n-placeholder="Instructions for this template…" placeholder="Instructions for this template…"></textarea>
+    <textarea id="prompt-body" rows="4" maxlength="8000" aria-label="System Prompt" data-i18n-placeholder="Instructions for this template…" placeholder="Instructions for this template…"></textarea>
     <div class="prompt-bottom"><span data-i18n="Adds instructions to the next request without replacing the client prompt.">Adds instructions to the next request without replacing the client prompt.</span><span id="prompt-count"></span></div>
+    <div class="prompt-top negative-top">
+      <label for="negative-body"><strong>Negative Prompt</strong></label>
+      <label class="check-label"><input type="checkbox" id="negative-enabled"><span data-i18n="Enabled for this template">Enabled for this template</span></label>
+      <button type="button" id="negative-clear" data-i18n="Clear prompt">Clear prompt</button>
+    </div>
+    <textarea id="negative-body" rows="4" maxlength="8000" data-i18n-placeholder="What should the model avoid?" placeholder="What should the model avoid?"></textarea>
+    <div class="prompt-bottom"><span data-i18n="Sent as instructions to avoid these behaviors.">Sent as instructions to avoid these behaviors.</span><span id="negative-count"></span></div>
   </div>
 </details>

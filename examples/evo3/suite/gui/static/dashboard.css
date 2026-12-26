@@ -20,10 +20,10 @@ main{padding-top:26px}
 .lib-head h1,.npu-line div,.prompt-top label{margin-right:auto;overflow-wrap:anywhere}
 .prompt-top{margin:0 0 12px}
 .prompt-top button{min-height:32px;font-size:13px;padding:5px 12px}
-#prompt-body{display:block;box-sizing:border-box;width:100%;min-height:102px;resize:vertical;background:var(--field);color:var(--ink);border:1px solid var(--field-line);padding:16px;border-radius:10px;font:inherit;line-height:1.65;caret-color:var(--brand)}
-#prompt-body:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+:is(#prompt-body,#negative-body){display:block;box-sizing:border-box;width:100%;min-height:102px;resize:vertical;background:var(--field);color:var(--ink);border:1px solid var(--field-line);padding:16px;border-radius:10px;font:inherit;line-height:1.65;caret-color:var(--brand)}
+:is(#prompt-body,#negative-body):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .prompt-bottom{margin-top:18px}
-#prompt-count,.lib-size{color:var(--muted);font-size:13px}
+#prompt-count,#negative-count,.lib-size{color:var(--muted);font-size:13px}
 .lib-row{display:grid;grid-template-columns:minmax(0,1fr) 130px 125px;gap:20px;align-items:center;padding:15px 22px}
 .lib-row+.lib-row{border-top:1px solid var(--line)}
 .lib-row:hover{background:var(--sunken)}
@@ -52,7 +52,7 @@ main{padding-top:26px}
  .server-controls,.preset-controls{width:100%}
  .server-controls button,.preset-controls>button{flex:1;min-width:0}
  .preset-caption{padding-right:105px;flex-wrap:wrap}
- #prompt-body{font-size:16px;min-height:140px}
+ :is(#prompt-body,#negative-body){font-size:16px;min-height:140px}
  .lib-row strong{font-size:14px}
  .npu-line{padding:14px}
 }
@@ -76,10 +76,11 @@ main{padding-top:26px}
 .template-prompt{order:3;border:1px solid var(--line);background:var(--surface);border-radius:0 0 14px 14px;margin-bottom:18px}
 .template-prompt summary{padding:14px 20px;gap:10px;font-weight:600;display:flex;align-items:center;cursor:pointer}
 .template-prompt summary small{font-weight:400;color:var(--muted);margin-left:auto;max-width:67%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.negative-top{border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
 .prompt-content{padding:0 20px 16px}
 .prompt-bottom{margin-top:8px;justify-content:space-between;font-size:12px;color:var(--muted)}
-#prompt-body{padding:12px 14px;line-height:1.5}
-#prompt-body::placeholder{color:var(--muted)}
+:is(#prompt-body,#negative-body){padding:12px 14px;line-height:1.5}
+:is(#prompt-body,#negative-body)::placeholder{color:var(--muted)}
 .settings-split{order:4}
 #launcher-view .launch-messages:has(p:not([hidden])){margin:0;padding:0 20px 12px;background:var(--surface);border-inline:1px solid var(--line)}
 #launcher-view>.server-controls{order:5}
@@ -97,7 +98,8 @@ main{padding-top:26px}
  .server-controls{flex-wrap:wrap}
  .server-controls .status{flex-basis:100%}
  .prompt-top{gap:7px}.prompt-top label{width:100%}
- .prompt-content{padding-inline:14px}
+ .negative-top{border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
+.prompt-content{padding-inline:14px}
  .template-prompt summary{padding-inline:14px}
  .template-prompt summary small{max-width:51%}
  .preset-controls>button{padding-inline:6px;min-width:0;white-space:normal}
