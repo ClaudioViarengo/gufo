@@ -106,7 +106,7 @@ def run():
     ap=argparse.ArgumentParser()
     ap.add_argument('--check',action='store_true')
     ap.add_argument('--staging',type=Path,help='Isolated verification only. Does not launch, integrate or create shortcuts.')
-    ap.add_argument('--model',choices=['skip',*json.loads((APP/'catalog.json').read_bytes())])
+    ap.add_argument('--model',choices=['skip','move',*json.loads((APP/'catalog.json').read_bytes())])
     ap.add_argument('--mode',choices=['server','client'])
     ap.add_argument('--pair',type=Path)
     args=ap.parse_args()

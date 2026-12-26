@@ -35,7 +35,7 @@ export function createDashboard(setView,presets,benchmarks){
   put("library-title",tr("Gestione modelli","Manage models"));
   put("lib-scan",tr("Rileva modelli locali","Scan local models"));
   put("lib-pause",tr("Pausa download","Pause download"));
-  put("library-intro",tr("Gufo riutilizza i file di LM Studio. Apri un modello per vedere componenti, template e prestazioni.","Gufo reuses LM Studio files. Expand a model for components, templates and benchmarks."));
+  put("library-intro",tr("Gufo dà priorità alla libreria locale e rileva anche LM Studio. Apri un modello per vedere componenti, template e prestazioni.","Gufo prefers its own library and also scans LM Studio. Expand a model for components, templates and benchmarks."));
   put("lan-title",tr("Configurazione LAN","LAN settings"));
   put("lan-heading",tr("Abbinamento e firewall","Pairing and firewall"));
   put("lan-how",tr("Per cambiare indirizzo o abbinamento, attendi la fine delle richieste. Scegli Server → Ferma server, poi esegui il comando in PowerShell.","Wait for requests to finish. Choose Server → Stop server, then run this command in PowerShell to change the address or pairing."));

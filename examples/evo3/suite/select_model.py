@@ -9,15 +9,17 @@ CATALOG = json.loads((ROOT / "catalog.json").read_bytes())
 
 
 def choose():
-    print("\nGufo EVO-X3  |  Choose a model. Reuse verified LM Studio files first.")
+    print("\nGufo EVO-X3  |  Choose a model. Local Gufo files first, then verified LM Studio files.")
     print(" 0  Skip download and detect local models")
+    print(" M  Move verified external components used by Gufo into its own library")
     for number, item in enumerate(CATALOG.values(), 1):
         gb = sum(f["size"] for f in item["files"]) / 1e9
         mode = "Vision" if item["vision"] else "Text"
         space = "  |  allow 175 GB for conversion" if item["recipe"] else ""
         print(f" {number}  {item['name']:<36} {mode:6}  up to {gb:5.1f} GB{space}")
     while True:
-        answer = input("Select 0-7 > ").strip()
+        answer = input(f"Select 0-{len(CATALOG)} or M > ").strip()
+        if answer.lower()=="m":return "move"
         if answer == "0":
             return "skip"
         if answer in map(str, range(1, len(CATALOG) + 1)):
@@ -38,6 +40,14 @@ def install(key):
     import presets
 
     suite_links.initial_config()
+    if key == 'move':
+        if hybrid.occupied(18090):raise RuntimeError('Close Gufo before moving models.')
+        config=ROOT/'launcher-coding.json'
+        suite_links.discover(config)
+        import library_manager
+        library_manager.move_verified(ROOT,config,CATALOG)
+        suite_links.discover(config)
+        return
     if key == 'skip':
         print('Checking local libraries. First-time SHA-256 verification may take several minutes.', flush=True)
         suite_links.discover(ROOT/'launcher-coding.json')
@@ -79,6 +89,6 @@ def install(key):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", choices=["skip", *CATALOG])
+    parser.add_argument("--model", choices=["skip", "move", *CATALOG])
     choice = parser.parse_args().model or choose()
     install(choice)

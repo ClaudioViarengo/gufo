@@ -141,3 +141,61 @@ def updates(catalog,version):
         latest=max(tags,key=parts)
     except Exception:pass
     return dict(at=int(time.time()),models=result,latest=latest,newer=bool(latest and parts(latest)>parts(version)))
+
+def move_verified(root,config,catalog):
+    """Explicit, same-volume move of active catalog components. Never copy or link weights."""
+    import presets
+    original=config.read_bytes()
+    doc=presets.load_document(config)
+    external=ml.lm_root().resolve()
+    library=root/'models'
+    if library.resolve()!=library or library.is_relative_to(external) or external.is_relative_to(library):
+        raise ValueError('Model libraries must be separate local folders')
+    library.mkdir(exist_ok=True)
+    plan={}
+    signatures={}
+    for key,item in catalog.items():
+        specs=expected(item)
+        for row in group(doc,item):
+            for src in files(row['settings']):
+                if not src.is_relative_to(external) or src in plan:continue
+                dst=library/(item['recipe'] or key)/src.name
+                initial=ml.fingerprint(src.stat())
+                digest=specs.get((src.name,initial[2]))
+                if (src.resolve()!=src or src.stat().st_nlink!=1 or not digest
+                    or dst.parent.resolve()!=dst.parent or dst.exists() or dst.is_symlink()
+                    or initial[0]!=library.stat().st_dev or not ml.matches(src,initial[2],digest)):
+                    raise ValueError('Cannot safely move '+str(src))
+                if dst in plan.values():raise ValueError('Conflicting destination '+str(dst))
+                plan[src]=dst
+                signatures[src]=initial
+    if not plan:
+        print('No external catalog components to move.')
+        return
+    for src,dst in plan.items():print(src,' -> ',dst)
+    print('These files will leave the LM Studio library. Close the models in both apps first.')
+    if input('Type MOVE to confirm > ').strip()!='MOVE':return
+    for row in doc['presets']:
+        v=row['settings']
+        for field in ('model','mmproj','dflash_model','mtp_model','dspark_model'):
+            path=Path(v.get(field) or '.')
+            if path in plan:v[field]=str(plan[path])
+    doc['revision']+=1
+    presets.validate_document(doc)
+    if config.read_bytes()!=original:raise RuntimeError('Configuration changed')
+    moved=[]
+    try:
+        for src,dst in plan.items():
+            dst.parent.mkdir(exist_ok=True)
+            if (src.resolve()!=src or src.stat().st_nlink!=1 or ml.fingerprint(src.stat())!=signatures[src]
+                or dst.resolve()!=dst or dst.exists() or dst.is_symlink()):
+                raise RuntimeError('Component changed before transfer')
+            src.rename(dst)
+            moved.append((src,dst))
+        if config.read_bytes()!=original:raise RuntimeError('Configuration changed')
+        presets.save_document(config,doc)
+    except Exception:
+        for src,dst in reversed(moved):
+            if not src.exists() and ml.fingerprint(dst.stat())[:2]==signatures[src][:2]:dst.rename(src)
+        raise
+    print('Moved',len(moved),'verified components.')

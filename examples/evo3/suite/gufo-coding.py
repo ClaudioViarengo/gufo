@@ -177,6 +177,7 @@ def write_profile(name,port,ctx,out,vision=False,folder=None,remote_rows=None,re
 def select_head(path,mode):
     # Converted Q8 output weights work with or without speculative decoding.
     p=Path(path)
+    if p.is_relative_to(root/'models') and p.is_file():return p
     if mode!='dflash2' and p.name==local_models.ATOMIC+'.gguf':
         import model_library as ml
         import prepare_models as pm

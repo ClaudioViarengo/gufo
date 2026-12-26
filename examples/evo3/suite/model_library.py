@@ -1,4 +1,4 @@
-"""Read-only discovery. Only Gufo's own cache stores validation metadata."""
+"""Prefer verified Gufo files, then optional external libraries. Only Gufo's own cache stores validation metadata."""
 from pathlib import Path
 import hashlib
 import json
@@ -15,7 +15,8 @@ def lm_root():
 
 def inventory(*folders):
     files = {}
-    for folder in dict.fromkeys((lm_root(), *folders)):
+    # Keep automatic external discovery without replacing a local installation.
+    for folder in dict.fromkeys((ROOT/'models',ROOT/'download',*folders,lm_root())):
         if folder.is_dir():
             for p in sorted(folder.rglob('*.gguf')):
                 files.setdefault(p.name, []).append(p)

@@ -1,4 +1,4 @@
-"""Build both distributions from the checksummed Windows RC11 dependencies."""
+"""Build both distributions from the checksummed Windows RC12 dependencies."""
 import argparse
 import json
 from pathlib import Path
@@ -6,7 +6,7 @@ import zipfile
 from build_release import ROOT, VERSION, sha, package, scan, tree, copy, write
 
 BASE = 'Gufo-Suite-' + VERSION
-RC11 = 'dd253c6290f1686dfef9cccafb2e0648a1f97215fe558a1e6fab019dd369102b'
+RC12 = '501327c77988fee4b8a1b3487be35e807c4664b563f02c9d710df4f33e83066b'
 
 
 def stage(bundle):
@@ -21,10 +21,9 @@ def stage(bundle):
 def release(args):
     build = args.build.resolve()
     if build.exists():raise FileExistsError(build)
-    if sha(args.rc11)!=RC11:raise ValueError('Wrong RC11 Windows archive')
-    with zipfile.ZipFile(args.rc11) as z:z.extractall(build)
+    if sha(args.rc12)!=RC12:raise ValueError('Wrong RC12 Windows archive')
     full=build/(BASE+'-Windows-x64')
-    (build/'Gufo-Suite-3.0.0-rc.11-Windows-x64').rename(full)
+    with zipfile.ZipFile(args.rc12) as z:z.extractall(full)
     stage(full)
     client=build/(BASE+'-Client-x64')
     for f in (full/'app').rglob('*'):
@@ -50,5 +49,5 @@ def release(args):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    for flag in ('build','out','rc11'):parser.add_argument('--'+flag,type=Path,required=True)
+    for flag in ('build','out','rc12'):parser.add_argument('--'+flag,type=Path,required=True)
     release(parser.parse_args())
