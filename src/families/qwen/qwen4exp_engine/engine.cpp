@@ -4,7 +4,9 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <gufo/ext/experimental/admission_query.hpp>
 #include <gufo/ext/experimental/device_lora.hpp>
 #include <gufo/ext/host.hpp>
 #include <gufo/ext/host_budget.hpp>
@@ -32,6 +34,13 @@
 
 namespace gufo::models::qwen4exp {
 namespace {
+constexpr std::size_t kVisualRowsReserved = 32768;
+bool ManagedVisionBudget() {
+  const auto* dir = std::getenv("GUFO_KV_OFFLOAD_DIR");
+  const auto* q8=std::getenv("GUFO_KV_Q8");
+  return std::getenv("GUFO_EXPERT_LAYERS") || (dir && *dir) ||
+         (q8 && *q8 == '1');
+}
 
 // The narrow prompt pass is the weight source's PreferredPrefillChunk():
 // 4096 rows for GGUF. gfx1151, served repository prompts: 4096-token chunks
@@ -580,19 +589,22 @@ std::size_t Model::ResidentBytes() const noexcept {
 }
 
 std::size_t Model::SessionBytes(core::SessionMode mode,
-                                std::uint32_t context) const {
+                                std::uint32_t context, bool plan) const {
+  // Image embeddings are lazy. Charge every position descriptor, but
+  // reserve embeddings for visual rows, not a whole window of text.
+  const std::size_t image_rows =
+      ManagedVisionBudget()
+          ? std::min<std::size_t>(context, kVisualRowsReserved)
+          : context;
   const std::size_t vision =
-      vision_ ? std::size_t{context} * (config().hidden_size * sizeof(float) +
-                                        3 * sizeof(std::int32_t)) +
-                    64
+      vision_ ? image_rows * config().hidden_size * sizeof(float) +
+                    std::size_t{context} * 3 * sizeof(std::int32_t) + 64
               : 0;
   // Rollback rows for the longest verification: drafts in a speculative
   // session, grammar forced tokens in an autoregressive one.
-  return executor_->SessionBytes(mode, context, executor_->max_verify() - 1) +
-         vision +
-         (mode == core::SessionMode::kSpeculative && dflash_
-              ? dflash_->StateBytes()
-              : 0);
+  const auto extra=vision+(mode==core::SessionMode::kSpeculative && dflash_ ? dflash_->StateBytes() : 0);
+  if (plan) executor_->PlanKv(mode,context,extra);
+  return executor_->SessionBytes(mode, context, executor_->max_verify() - 1)+extra;
 }
 
 std::size_t Model::DemandMappedBytes(core::SessionMode mode,
@@ -744,6 +756,19 @@ void Session::ConfigureVision(
     std::shared_ptr<const qwen::vision::Prompt> prompt) {
   if (continuation_hooks_)
     continuation_hooks_->BeforeExecution();
+  if (prompt && ManagedVisionBudget()) {
+    std::size_t rows = 0;
+    for (const auto& image : prompt->images)
+      rows += std::size_t{image.grid.height} * image.grid.width;
+    if (rows > kVisualRowsReserved) {
+      const auto memory = gufo::hip::QueryAdmissionMemory();
+      if (!memory || memory->free_bytes < (rows - kVisualRowsReserved) *
+                                              model_->config().hidden_size *
+                                              sizeof(float))
+        throw std::runtime_error(
+            "Insufficient device headroom for additional visual tokens");
+    }
+  }
   const auto identity = prompt ? prompt->IdentityForPrefix(tokens_.size())
                                : std::span<const std::uint8_t>{};
   if (!tokens_.empty() &&

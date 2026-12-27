@@ -132,11 +132,12 @@ def guard(benchmark=False,own=None,chat=None):
         creationflags=subprocess.CREATE_NO_WINDOW,timeout=10).lower()
     if chat:
         tasks=b'\n'.join(line for line in tasks.splitlines() if not line.startswith(
-            ('"gufo-x3.exe","'+str(int(chat))+'",').encode()))
+            tuple(('"'+exe+'","'+str(int(chat))+'",').encode()
+                  for exe in ('gufo-x3.exe','gufo-x3-kv.exe'))))
     if own and own.poll() is None:
         tasks=b'\n'.join(line for line in tasks.splitlines() if not line.startswith(
             ('"'+Path(own.args[0]).name.lower()+'","'+str(own.pid)+'",').encode()))
-    if re.search(rb'^"(gufo(?:-local|-evo2?|-x3)?|llama-server)\.exe"',tasks,re.M):
+    if re.search(rb'^"(gufo(?:-local|-evo2?|-x3(?:-kv)?)?|llama-server)\.exe"',tasks,re.M):
         raise ValueError('Motore già attivo. Attendi che la macchina sia libera.')
 
 @contextmanager

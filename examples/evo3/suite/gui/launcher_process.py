@@ -7,7 +7,9 @@ import math
 import re
 import os
 from pathlib import Path
+import shutil
 import socket
+import tempfile
 import subprocess
 import threading
 import time
@@ -192,6 +194,7 @@ class ProcessManager:
         self.error = ""
         self.exit_code = None
         self.logs = deque(maxlen=300)
+        self.expert_stats = {}
         self.loaded_speculation = None
         self.x3_dispatch = None
         self.x3_stages = {}
@@ -208,12 +211,23 @@ class ProcessManager:
                     "metrics": self.metrics if self.state == "ready" else None,
                     "props": self.props if self.state == "ready" else None,
                     "logs": list(self.logs), "command": list(self.command),
+                    "expert_stats": dict(getattr(self, "expert_stats", {})),
+                    "expert_layers": getattr(self, "loaded_expert_layers", 0),
+                    "kv_gpu_rows": getattr(self,"kv_gpu_rows",None),
+                    "kv_offload_bytes": self.spill_size(),
+                    "kv_tiers": sorted(getattr(self,"kv_tiers",())),
                     "loaded_speculation": self.loaded_speculation if self.state == "ready" else None,
                     "x3_dispatch": self.x3_dispatch if self.state == "ready" else None,
                     "x3_stages": dict(self.x3_stages) if self.state == "ready" else {},
                     "base_url": self.base_url, "model_name": self.model_name,
                     "pid": self.process.pid if self.process and self.process.poll() is None else None,
                     "elapsed_seconds": int(time.monotonic() - self.started_at) if self.started_at else 0}
+
+    def spill_size(self):
+        folder=getattr(self,"spill_folder",None)
+        if folder is None:return None
+        try:return sum(p.stat().st_size for p in folder.glob("layer-*/*.bin"))
+        except OSError:return None
 
     def start(self, command, port, model_name, host="127.0.0.1"):
         with self.lifecycle_lock, self.lock:
@@ -237,6 +251,10 @@ class ProcessManager:
                 connection.close()
                 raise ValueError(f"Port {port} is already in use. Choose another port.")
             self.logs.clear()
+            self.kv_tiers=set()
+            self.expert_stats = {}
+            self.loaded_expert_layers = 0
+            self.kv_gpu_rows=None
             self.loaded_speculation = None
             self.x3_dispatch = None
             self.x3_stages = {}
@@ -253,12 +271,39 @@ class ProcessManager:
                 self.job.close()
                 self.job = None
             child = None
+            staging = None
+            env=dict(os.environ,GUFO_X3_STAGE=getattr(self,"x3stage","gpu"))
+            for flag in ("GUFO_EXPERT_GPU_ROWS","GUFO_DYNAMIC_EXPERTS","GUFO_EXPERT_LAYERS","GUFO_KV_OFFLOAD_DIR","GUFO_KV_EMERGENCY_SSD","GUFO_KV_Q8","GUFO_KV_GPU_LAYER_MIB","GUFO_KV_RAM_LAYER_MIB"):
+                env.pop(flag,None)
             try:
+                q8=getattr(self,"kv_q8",False)
+                dynamic = getattr(self, "dynamic_experts", False)
+                if dynamic:
+                    # Candidate pool only. The entire model starts resident.
+                    env.update(GUFO_DYNAMIC_EXPERTS="1", GUFO_EXPERT_LAYERS="9")
+                if getattr(self,"kv_context",0) or q8 or dynamic:
+                    engine=Path(command[0]).resolve()
+                    binary=engine.with_name("gufo-x3-kv.exe")
+                    if engine.name.lower()!="gufo-x3.exe" or not binary.is_file():
+                        raise OSError("Managed KV engine not installed.")
+                    if q8:env["GUFO_KV_Q8"]="1"
+                    if self.kv_context>260000 and not dynamic:
+                        folder=engine.parent.parent/"cache"/"kv-offload"
+                        folder.mkdir(parents=True,exist_ok=True)
+                        if folder.resolve()!=folder:raise OSError("KV folder must be local.")
+                        if getattr(self,"kv_ssd_emergency",False):
+                            required=min(self.kv_context-260000,8192)*(11520 if q8 else 20480)
+                            if shutil.disk_usage(folder).free>required+(128<<20):
+                                env["GUFO_KV_EMERGENCY_SSD"]="1"
+                        staging=tempfile.TemporaryDirectory(prefix="slot-",dir=folder,ignore_cleanup_errors=True)
+                        env["GUFO_KV_OFFLOAD_DIR"]=os.path.relpath(staging.name,engine.parent)
+                    command=[str(binary),*command[1:]]
+                    self.command=list(command)
                 if os.name == "nt":
                     self.job = WindowsJob()
                 child = subprocess.Popen(
                     command, cwd=Path(command[0]).parent, shell=False,
-                    env=dict(os.environ, GUFO_X3_STAGE=getattr(self,"x3stage","gpu")),
+                    env=env,
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding="utf-8", errors="replace",
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
@@ -278,10 +323,17 @@ class ProcessManager:
                 if self.job is not None:
                     self.job.close()
                     self.job = None
+                if staging:staging.cleanup()
                 self.state = "failed"
                 self.error = f"Could not launch Gufo: {exc}"
                 raise ValueError(self.error) from exc
             self.process = child
+            self.spill_folder=Path(staging.name) if staging else None
+            if staging:
+                def cleanup():
+                    child.wait()
+                    staging.cleanup()
+                threading.Thread(target=cleanup,daemon=True).start()
             self.state = "loading"
             threading.Thread(target=self._read_output, args=(child,), daemon=True).start()
             threading.Thread(target=self._watch, args=(child, connect_host, port, model_name), daemon=True).start()
@@ -330,6 +382,21 @@ class ProcessManager:
                 with self.lock:
                     if self.process is child:
                         self.logs.append(line.rstrip("\r\n"))
+                        if line.startswith("[expert_cache] "):
+                            self.expert_stats.update({k: int(v) for k, v in re.findall(r"(fetched|evicted|hits|predicted|useful|dma)=(\d+)", line)})
+                        if line.startswith("[experts] layers="):
+                            stats = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", line)}
+                            if "layers" in stats:
+                                self.loaded_expert_layers = stats["layers"]
+                                self.expert_stats.update(stats)
+                                if "kv_rows" in stats:
+                                    self.kv_gpu_rows = stats["kv_rows"]
+                        if line.startswith("[kv] plan=") and not getattr(self, "dynamic_experts", False):
+                            hit=re.search(r"gpu_tokens=(\d+)",line)
+                            if hit:self.kv_gpu_rows=int(hit[1])
+                        if line.startswith("[kv] tier="):
+                            tier=line.split("=",1)[1].split()[0]
+                            if tier in ("gpu","ram","disk"):self.kv_tiers.add(tier)
                         # Keep the engine's confirmation beyond the rolling log window.
                         if "event=load_completed kind=text " in line:
                             match = re.search(r"\bspeculative=([\w-]+)", line)

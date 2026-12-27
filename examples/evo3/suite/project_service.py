@@ -61,7 +61,7 @@ def register_context():
     dest=PLUGIN.parent.parent/'gufo-focused-read/index.ts'
     source=h.ROOT/'focused-read/index.ts'
     if not source.is_file():return
-    text=source.read_text('utf8')
+    text=source.read_text('utf8').replace('"__GUFO_X3_KEY__"',json.dumps(str(h.ROOT/'search-session.key')))
     if dest.exists():
         if dest.read_text('utf8')!=text:
             raise OSError('Plugin gufo-focused-read personalizzato, file conservato')

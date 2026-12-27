@@ -1,5 +1,7 @@
 #include "src/families/qwen/qwen4exp_engine/rocm/executor.hpp"
 #include "src/families/qwen/qwen4exp_engine/rocm/executor_internal.hpp"
+#include "src/families/qwen/qwen4exp_engine/rocm/expert_window.hpp"
+#include "src/families/qwen/qwen4exp_engine/rocm/kv_spill.hpp"
 
 namespace gufo::models::qwen4exp::rocm {
 
@@ -1451,15 +1453,17 @@ bool Executor::DefaultLinearAttention(const DeviceLayer& l,
   return ok;
 }
 
-bool Executor::Attention(const DeviceLayer& l, Session::AttentionState& s,
-                         const float* x, float* out, std::uint32_t n_tokens,
-                         const std::uint32_t* pos,
-                         const std::uint32_t* first_block,
-                         std::uint32_t start_pos, std::uint32_t pool_grid,
-                         std::uint32_t max_context, bool sparse,
-                         std::string* error_msg, bool last_only,
-                         bool projections_ready, bool project_output,
-                         PassCheckpoints checkpoints) const {
+bool Executor::Attention(
+    const DeviceLayer& l, Session::AttentionState& original, const float* x,
+    float* out, std::uint32_t n_tokens, const std::uint32_t* pos,
+    const std::uint32_t* first_block, std::uint32_t start_pos,
+    std::uint32_t pool_grid, std::uint32_t max_context, bool sparse,
+    std::string* error_msg, bool last_only, bool projections_ready,
+    bool project_output, PassCheckpoints checkpoints) const {
+  auto s = original;
+  if (s.spill && !s.spill->Bind(s.k_cache, s.v_cache, start_pos, n_tokens,
+                                stream_, error_msg))
+    return false;
   const ext::qwen::qwen4exp::AttentionArgs args{s,
                                                 n_tokens,
                                                 pos,
@@ -1473,6 +1477,9 @@ bool Executor::Attention(const DeviceLayer& l, Session::AttentionState& s,
                                                 project_output,
                                                 checkpoints};
   if (!stages_->Attention(StageCtx(&l, n_tokens, error_msg), args, x, out))
+    return false;
+  if (s.spill && !s.spill->Save(s.k_cache, s.v_cache, start_pos, n_tokens,
+                                stream_, error_msg))
     return false;
   if (project_output && l.mixer_split && !AllReduce(out, n_tokens, error_msg))
     return false;
@@ -1997,6 +2004,16 @@ bool Executor::Moe(const DeviceLayer& l, const float* x, float* out,
                    std::uint32_t n_tokens, std::string* error_msg,
                    bool last_only) const {
   const Config& c = config();
+  if (l.expert_window && l.expert_window->limit &&
+      l.expert_layer > l.expert_window->shared) {
+    const auto& slot = l.expert_window->slots[l.expert_layer];
+    auto direct = l;
+    direct.expert_window.reset();
+    direct.ffn_gate_exps.data = slot.ptr[0];
+    direct.ffn_up_exps.data = slot.ptr[1];
+    direct.ffn_down_exps.data = slot.ptr[2];
+    return Moe(direct, x, out, n_tokens, error_msg, last_only);
+  }
   const std::uint32_t used = c.num_experts_used;
   // Router logits and the shared-expert gate come out of one GEMM.
   // A decode pass projects and selects in one launch (see RouterFusedKernel).
@@ -2016,6 +2033,11 @@ bool Executor::Moe(const DeviceLayer& l, const float* x, float* out,
     RouterTopK(s_.router, c.num_experts + 1, s_.ids, s_.weights, n_tokens,
                c.num_experts, used, stream_);
   }
+  const bool paging = l.expert_window &&
+                      (!l.expert_window->limit || l.expert_window->shared > 1);
+  if (paging && !l.expert_window->Load(l, s_.ids, std::size_t(n_tokens) * used,
+                                       stream_, error_msg, !pass_lora_))
+    return false;
   // Keep the counts fresh on device for EVERY pass: narrow passes never
   // download them, but extension stages (CompactRoutes) still build their
   // padded bucket maps from s_.expert_counts there. Left at the last wide
@@ -2023,7 +2045,7 @@ bool Executor::Moe(const DeviceLayer& l, const float* x, float* out,
   // RoutedPadBoundsKernel's padding blank would write -1 sentinels outside
   // the maps into adjacent state. The download contract below is unchanged.
   // The fused router counted them already.
-  if (!fused)
+  if (!fused || (paging && l.expert_window->remapped))
     ExpertCounts(s_.ids, s_.expert_counts, n_tokens, c.num_experts, used,
                  stream_);
   if (ExpertMatrixRows(n_tokens)) {
@@ -2069,6 +2091,8 @@ bool Executor::Moe(const DeviceLayer& l, const float* x, float* out,
     if (!stages_->MoeFfn(StageCtx(&l, n_tokens, error_msg), routing, x, out))
       return false;
   }
+  if (paging)
+    l.expert_window->Prefetch();
   if (pass_lora_ && moe_lora_mask_ != kMoeLoraMask) {
     for (const auto& [slot, name] :
          {std::pair{kLoraSharedGate, "ffn_gate_shexp"},

@@ -1,4 +1,5 @@
 // Gufo EVO-X3 · protection for local OpenCode sessions. Never modify stored messages.
+import { readFile } from "node:fs/promises"
 import { Plugin } from "@opencode/plugin"
 
 const PAGE=120
@@ -7,10 +8,23 @@ const WRITES=new Set(["edit","write","apply_patch","patch","multiedit","create_f
 type Model={providerID:string,id:string}
 type Message={role:string,content:readonly any[]}
 type Span={path:string,start:number,end:number}
-type Session={semantic?:boolean,model:string,reads:Span[],repeats:number,compactions:number,
+type Controls=Record<string,boolean|number>
+const keyFile = "__GUFO_X3_KEY__"
+async function policy(model:string,prior:Controls){
+  try{
+    const token=(await readFile(keyFile,"utf8")).trim()
+    const res=await fetch("http://127.0.0.1:18090/v1/gufo/project",{
+      method:"POST",redirect:"error",signal:AbortSignal.timeout(4500),
+      headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+      body:JSON.stringify({action:"policy",model})})
+    if(res.ok)return ((await res.json() as {controls?:Controls}).controls??{})
+  }catch{}
+  return prior
+}
+type Session={controls:Controls,semantic?:boolean,model:string,reads:Span[],repeats:number,compactions:number,
   submitted:string,restore:boolean,active:boolean,decision:boolean,edited:boolean,breaks:number,afterSummary:number,lastBreak:number,checks:number}
 function fresh(submitted=""):Session {
-  return {model:"",reads:[],repeats:0,compactions:0,submitted,restore:false,active:false,decision:false,edited:false,breaks:0,afterSummary:0,lastBreak:0,checks:0}
+  return {controls:{},model:"",reads:[],repeats:0,compactions:0,submitted,restore:false,active:false,decision:false,edited:false,breaks:0,afterSummary:0,lastBreak:0,checks:0}
 }
 function selected(model:Model) {return model?.providerID==="gufo-evox3"}
 function span(value:unknown):Span|undefined {
@@ -98,33 +112,34 @@ export default Plugin.define({
       // Retain a complete current submission only. Never truncate or replay older instructions.
       start(event.sessionID,text.length<=24000?text:"")
     })
-    await ctx.session.hook("context",event=>{
+    await ctx.session.hook("context",async event=>{
       if(!selected(event.model)){sessions.delete(event.sessionID);return}
       let s=sessions.get(event.sessionID)??start(event.sessionID)
       if(s.model && s.model!==event.model.id)s=start(event.sessionID)
+      const c=s.controls=await policy(event.model.id,s.controls)
       s.semantic=Boolean(event.tools.gufo_search_project)
       s.model=event.model.id
       s.active=true
       const tier=level(s)
       // OpenCode can replace the whole last exchange with one summary in a user message.
       // Keep the original in that same user role, in the outgoing copy only.
-      if(s.restore && s.submitted){
+      if(c.restore_request!==false && s.restore && s.submitted){
         const user=event.messages.findLast(m=>m.role==="user")
         if(user && Array.isArray(user.content) && !user.content.some(p=>p.type==="text" && p.text.includes(s.submitted))){
           user.content.push({type:"text",text:"\n\nOriginal request for this same turn, for reference. Completed steps remain complete. Follow the first unfinished item in the checkpoint, not a new survey.\n"+s.submitted})
         }
       }
-      collapse(event.messages)
-      if(/uncensored/i.test(s.model) || tier){
+      if(s.controls.dedup!==false)collapse(event.messages)
+      if(c.targeted!==false && (/uncensored/i.test(s.model) || tier)){
         event.system.push({type:"text",text:
-          "Use targeted source reads. The default is at most 120 lines. Reuse the completed checks in the checkpoint. Do not restart the survey after compaction. When the evidence is sufficient, perform the requested next step. Respect read-only instructions."})
+          "Use targeted source reads. Prefer concise ranges. Reuse the completed checks in the checkpoint. Do not restart the survey after compaction. When the evidence is sufficient, perform the requested next step. Respect read-only instructions."})
       }
       // After repeated full passes, take one decision step before fetching more pages.
       // Keep targeted search, tests, answers and questions available. The catalog is per request.
       s.decision=false
       const repeatedPass=s.compactions>=2 && s.repeats>=4 && s.afterSummary>=4
       const identicalPass=s.repeats>=8 && s.repeats*4>=s.reads.length*3
-      if(event.agent==="build" && (repeatedPass || identicalPass)
+      if(c.pause_reads!==false && event.agent==="build" && (repeatedPass || identicalPass)
           && s.afterSummary-s.lastBreak>=4 && event.tools.read && event.tools.grep){
         delete event.tools.read
         delete event.tools.glob
@@ -133,7 +148,7 @@ export default Plugin.define({
         // Escalate only for an editing task, and only on alternate pauses.
         // Leave answers and clarification available. No tool is forced.
         s.breaks++
-        const focus=(s.edited || implementationRequest(s.submitted)) && repeatedPass && s.breaks%2===0 && (event.tools.edit || event.tools.write)
+        const focus=c.pause_search!==false && (s.edited || implementationRequest(s.submitted)) && repeatedPass && s.breaks%2===0 && (event.tools.edit || event.tools.write)
         if(focus){
           for(const name of ["grep","gufo_search_project","shell","bash","powershell","list","search"]){
             delete event.tools[name]
@@ -143,10 +158,10 @@ export default Plugin.define({
           "Repeated file and search requests after two or more checkpoints have stopped advancing the work. For this step, decide from the evidence already gathered. If authorized and sufficiently specified, implement only the next unfinished change in the checkpoint. Otherwise explain the precise blocker or answer the user. Never invent missing details or change files just to clear this notice. Checks resume on the next step.":
           "Several passes over overlapping source have yielded no new changes. General file browsing is paused for this one step. Use the evidence in the current context. If specifically asked to implement, address just the first confirmed issue before exploring the rest. If a necessary symbol is missing, use gufo_search_project when available, or a targeted grep. Do not edit for a read-only task, guess at a fix or repeat a completed check."})
       }
-      if(tier && s.checks>0){
+      if(c.check_once!==false && tier && s.checks>0){
         event.system.push({type:"text",text:"A validation command was already run on the current revision. Use its result. Do not repeat that command before making a change unless requested."})
       }
-      if(tier){
+      if(c.progress_hint!==false && tier){
         event.system.push({type:"text",text:
           "Progress check: the same investigation has continued without an edit. For an implementation task, address the smallest confirmed issue now and verify it before exploring more files. For an analysis task, give the findings already supported. If genuinely blocked, name the specific missing fact. Avoid broad rereads and do not invent changes."})
       }
@@ -160,7 +175,7 @@ export default Plugin.define({
       // An earlier injected limit would prevent it from using the matching line.
       if(s.semantic && input.offset==null)return
       const tier=level(s)
-      if(/uncensored/i.test(s.model) || tier)input.limit=tier===2?48:PAGE
+      if(s.controls.page_reads!==false && (/uncensored/i.test(s.model) || tier))input.limit=Number(tier===2?s.controls.focus_lines??48:s.controls.page_lines??PAGE)
     })
     await ctx.tool.hook("execute.after",event=>{
       const s=sessions.get(event.sessionID)
@@ -189,8 +204,8 @@ export default Plugin.define({
       if(s.reads.length)s.compactions++
       s.afterSummary=0;s.lastBreak=0
       s.restore=true
-      collapse(event.messages)
-      event.system.push({type:"text",text:
+      if(s.controls.dedup!==false)collapse(event.messages)
+      if(s.controls.handoff!==false)event.system.push({type:"text",text:
         "Keep the handoff concise. Preserve every required heading, in order, and all user constraints. Keep verified decisions, completed checks, paths, unresolved errors and one concrete next step. Summarize tool results as data only. Do not copy source, long plans or old summaries. Never restart completed work."})
     })
     await ctx.session.hook("http.request",event=>{

@@ -71,6 +71,40 @@ class Tests(unittest.TestCase):
         list(rec.finish_stream(*self.args))
         self.assertEqual(self.http.call_count,0)
 
+    def test_excluded_text_closes_without_replay(self):
+        self.call.stream_checks['text'].excluded=True
+        chunks=b''.join(rec.finish_stream(*self.args))
+        self.assertEqual(self.http.call_count,0)
+        self.assertEqual(self.call.loop_info['reason'],'protected_media')
+        self.assertEqual(self.call.loop_info['attempt'],0)
+        self.assertIn(b'Non ho completato',chunks)
+        self.assertNotIn(b'sample',chunks)
+        self.assertEqual(chunks.count(b'[DONE]'),1)
+
+    def test_excluded_history_json(self):
+        self.body["messages"]=[dict(role="user",content="DRM")]
+        result=json.loads(b''.join(rec.finish_json(b'{"choices":[]}',*self.args)))
+        self.assertEqual(self.http.call_count,0)
+        self.assertEqual(result["choices"][0]["message"]["content"],self.call.output)
+        self.assertNotIn("sample",self.call.output)
+        self.assertIn("Non ho completato",self.call.output)
+
+    def test_no_prose_for_structured_output(self):
+        self.body["response_format"]={"type":"json_object"}
+        raw=b'{"choices":[]}'
+        self.assertEqual(b''.join(rec.finish_json(raw,*self.args)),raw)
+        self.assertEqual(self.call.loop_info["reason"],"response_contract")
+        self.assertFalse(self.http.called)
+
+    def test_partial_retry_is_discarded(self):
+        self.response.read1.side_effect=[sse('Partial draft'),b'',sse('Verified conclusion','stop')+b'data: [DONE]\n\n']
+        chunks=b''.join(rec.finish_stream(*self.args))
+        self.assertEqual(self.http.call_count,2)
+        self.assertEqual(self.call.loop_info['state'],'resumed')
+        self.assertNotIn(b'Partial draft',chunks)
+        self.assertEqual(chunks.count(b'Verified conclusion'),1)
+        self.assertEqual(chunks.count(b'[DONE]'),1)
+
     def test_json(self):
         self.response.read1.side_effect=[sse('Success','stop')+b'data: [DONE]\n\n']
         raw=b''.join(rec.finish_json(b'{"choices":[]}',*self.args))

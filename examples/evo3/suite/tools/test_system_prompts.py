@@ -70,6 +70,13 @@ class Templates(unittest.TestCase):
                 self.assertEqual(out['messages'][0]['content'],'OpenCode\n\nSeconda regola')
                 self.assertEqual(out['model'],key)
                 self.assertEqual(forward(key,'responses')['instructions'],'original\n\nSeconda regola')
+                url='/api/effective-instructions?template='+doc['selected_preset']
+                self.assertEqual(cl.get(url,headers=local).status_code,403)
+                ids=cl.get(url,headers=headers).json['rows']
+                self.assertTrue(ids)
+                trace=cl.get(url+'&id='+ids[0]['id'],headers=headers).json['requests'][0]
+                self.assertEqual(trace['parts'],[dict(role='instructions',content='original\n\nSeconda regola')])
+                self.assertNotIn('Seconda regola',cl.get('/api/performance/activity',headers=local).text)
                 history_msgs=[dict(role='user',content='test')]
                 for i in range(40):
                     fn=dict(name='execute' if i%2 else 'shell',arguments=json.dumps(dict(index=i%10)))

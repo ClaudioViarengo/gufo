@@ -338,7 +338,10 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == PROJECT:
                     if data.get('action')=='policy':
                         info=s.remote.request(PROFILE,timeout=3)
-                        return self.reply(200,dict(npu_search=search_policy(info,data.get('model'))))
+                        model=data.get("model")
+                        enabled=search_policy(info,model)
+                        key=model if model in info['models'] else next((k for k,v in info.get('names',{}).items() if v==model),None)
+                        return self.reply(200,dict(npu_search=enabled,controls=info.get('controls',{}).get(key,{})))
                     return self.reply(200, s.index.lease(data))
                 return self.reply(200, s.index.lookup(data))
             texts = data['input']
@@ -395,15 +398,17 @@ def catalog():
     result = {}
     names = {}
     searches = {}
+    controls = {}
     reasoning = {}
     for p in doc['presets']:
         v = presets.resolved_settings(doc, p['id'])
         if Path(v['model']).is_file():
             names[v['served_model_name']]=p['name']
+            controls[v['served_model_name']]=presets.client_controls(p.get('controls',{}))
             searches[v['served_model_name']]=p.get('npu_search',True)
             reasoning[v['served_model_name']]=suite_links.reasoning_profile(v)
             result[v['served_model_name']] = [v['context'], v['max_tokens'], h.accepts_images(v)]
-    return dict(models=result,names=names,npu_search=searches,reasoning=reasoning,revision=semantic.REVISION)
+    return dict(models=result,names=names,npu_search=searches,controls=controls,reasoning=reasoning,revision=semantic.REVISION)
 
 
 def sync(app, remote):

@@ -103,7 +103,11 @@ struct MixerHeads {
   }
 };
 
+struct ExpertWindow;
 struct DeviceLayer {
+  std::shared_ptr<ExpertWindow> expert_window{};
+  std::uint64_t expert_offsets[3]{};
+  unsigned expert_layer{0};
   bool linear{false};
   /// The heads of this layer's GDN or attention block.
   MixerHeads heads;

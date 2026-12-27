@@ -28,7 +28,10 @@ with tempfile.TemporaryDirectory() as name,ThreadingHTTPServer(('127.0.0.1',0),H
     gui.add_url_rule('/','home',lambda:'<meta name="gufo-token" content="demo">')
     for route in ['start','stop','save','exit_launcher']:gui.add_url_rule('/'+route,route,lambda:'ok')
     manager=Manager()
-    api=gufo_api.gateway(gui,manager,root/'launcher-coding.json','demo',lambda:None)
+    config=Path(name)/'launcher-coding.json'
+    presets=gufo_api.presets
+    presets.save_document(config,presets.new_document(dict(model=str(Path(__file__).resolve()),served_model_name=model)))
+    api=gufo_api.gateway(gui,manager,config,'demo',lambda:None)
     job=dict(id='T-mock',model='gufo-evox3/'+model,budget=dict(mode='adaptive',base=8192))
     steps=progresso.Guard(Path(name),time.time())
     budget=budget_studio.Budget(job)
@@ -41,7 +44,7 @@ with tempfile.TemporaryDirectory() as name,ThreadingHTTPServer(('127.0.0.1',0),H
             response=client.post('/chat/completions',json=body,headers={'Authorization':'Bearer demo',**({'X-Gufo-Progress':signal} if signal else {})})
             assert response.get_json()=={},response.data
             assert server.body['reasoning_budget_tokens']==limit,server.body['reasoning_budget_tokens']
-            assert 'gufo_budget_job' not in server.body and server.body['max_tokens'] is None
+            assert 'gufo_budget_job' not in server.body and server.body['max_tokens']==(1536 if limit==512 else None)
     def tool(n,tool='read'):
         steps.event(dict(type='tool_use',part=dict(tool=tool,state=dict(status='completed',input={'path':str(n%3)}))))
         steps.event(dict(type='step_finish',part=dict(reason='tool-calls')))
@@ -60,6 +63,11 @@ with tempfile.TemporaryDirectory() as name,ThreadingHTTPServer(('127.0.0.1',0),H
         msgs.extend([{'role':'assistant','tool_calls':[{'id':str(i),'function':{'name':tool,'arguments':'{}'}}]},
                      {'role':'tool','tool_call_id':str(i),'content':'ok'}])
     for i in range(16):pair(i,'read')
+    send(512,False,msgs)
+    # Isolate the adaptive tier from the independent four-cycle tool stop.
+    doc=presets.load_document(config)
+    doc['presets'][0]['controls']={'tool_stop':False}
+    presets.save_document(config,doc)
     send(2048,False,msgs)
     pair(17,'write')
     send(8192,False,msgs)

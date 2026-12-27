@@ -177,3 +177,84 @@ main{padding-top:26px}
 #service-note{color:var(--muted);font-size:13px}
 @media(max-width:780px){.server-panels{grid-template-columns:1fr}}
 @media(max-width:620px){.view-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.memory-policies{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;margin:6px 0 16px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.memory-policies .check-label{margin:0 0 6px}
+.memory-policies .hint{display:block;line-height:1.55}
+#memory-reserve-row:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
+#memory-reserve-row label{margin:0}
+#memory-reserve-row input{width:88px}
+#memory-active:not([hidden]){color:var(--brand);margin:8px 0 14px;font-weight:600}
+
+/* Context help follows the field theme and stays above open dialogs. */
+.parameter-info {
+  display:inline-grid;
+  place-items:center;
+  vertical-align:middle;
+  width:16px;
+  height:16px;
+  margin-inline-start:5px;
+  flex:none;
+  font:600 11px/1 system-ui,sans-serif;
+  color:var(--muted);
+  border:1px solid color-mix(in srgb,currentColor 48%,transparent);
+  border-radius:50%;
+  cursor:help;
+  touch-action:manipulation;
+}
+.parameter-info::before {content:"?"}
+.check-label>.parameter-info,.log-guard>.parameter-info {margin-inline-start:0}
+.parameter-info:hover,.parameter-info:focus-visible {
+  background:var(--bar);
+  color:var(--ink);
+  outline:2px solid var(--focus);
+  outline-offset:2px;
+}
+.parameter-tip {
+  position:fixed;
+  inset:auto;
+  margin:0;
+  box-sizing:border-box;
+  width:max-content;
+  max-width:min(330px,calc(100vw - 24px));
+  max-height:calc(100dvh - 24px);
+  overflow:auto;
+  overflow-wrap:anywhere;
+  z-index:2147483646;
+  padding:11px 14px;
+  color:var(--ink);
+  background:var(--surface);
+  border:1px solid var(--bar-line);
+  border-inline-start:3px solid var(--primary);
+  border-radius:10px;
+  box-shadow:0 6px 26px #102f2729;
+  font:400 13px/1.48 system-ui,sans-serif;
+  text-align:start;
+  white-space:normal;
+}
+@media (pointer:coarse){.parameter-info{width:24px;height:24px;font-size:13px}}
+
+#memory-active [data-param-help] {
+  display:inline-block;
+  margin:4px 14px 0 0;
+  cursor:help;
+  border-bottom:1px dotted currentColor;
+}
+#memory-active [data-param-help]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#control-panel{order:3;margin:0 0 18px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+#control-panel>summary{padding:14px 20px;font-weight:650;cursor:pointer}
+.control-wrap{padding:0 20px 16px}
+.control-group{border-top:1px solid var(--line);padding:10px 0}
+.control-group summary{cursor:pointer;font-weight:600;font-size:14px}
+.control-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:8px 24px;margin-top:12px}
+.control-grid .control-field{display:flex;align-items:center;gap:10px;margin:0;min-height:36px;font-size:13px;font-weight:500;cursor:pointer}
+.control-field.numeric{justify-content:space-between}
+.control-field input[type=number]{order:1;width:90px;flex:none}
+.control-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.control-actions select{flex:1;min-width:min(100%,240px);max-width:100%}
+.instruction-view{border-top:1px solid var(--line);padding-top:12px}
+#instruction-output{max-height:55vh;overflow:auto;display:grid;gap:8px}
+#instruction-output pre{margin:0 0 10px;padding:14px;background:var(--sunken);border-radius:10px;overflow-wrap:anywhere;white-space:pre-wrap;font:13px/1.6 ui-monospace,monospace}
+
+#control-panel{scroll-margin-top:135px}
+.control-field>.parameter-info{margin-inline-start:auto}

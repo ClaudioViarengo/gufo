@@ -23,9 +23,9 @@ from extensions import clear_cache as clear_extensions_cache, inspect_executable
 from files import browse_directory
 from launcher_process import AdapterRequestError, ProcessManager
 from models import MODEL_FAMILIES, SPECULATIVE_MODES
-from presets import (change_preset, export_presets, find_preset, import_presets, load_document,
+from presets import (CONTROL_DEFAULTS, RANGES, change_preset, export_presets, find_preset, import_presets, load_document,
                      new_document, resolved_settings, save_document)
-from settings import (ADAPTER_INACTIVE_FLAG, ADAPTER_KINDS, DEFAULTS, ROOT, settings_path,
+from settings import (dynamic_experts, ADAPTER_INACTIVE_FLAG, ADAPTER_KINDS, DEFAULTS, ROOT, settings_path,
                       validate_adapter_scale, validate_settings)
 from setup_manager import RESTART_EXIT_CODE, SetupJobManager
 
@@ -162,6 +162,7 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
         with action_lock:
             current = resolved_settings(document)
             return jsonify(document=document, settings=current, defaults=DEFAULTS,
+                           control_defaults=CONTROL_DEFAULTS,control_ranges=RANGES,
                            families=MODEL_FAMILIES, modes=SPECULATIVE_MODES,
                            extensions=inspect_executable(current["executable"]),
                            setup=setup_mgr.summary_for_settings(current["executable"]),
@@ -344,7 +345,7 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
         with action_lock:
             if app.config.get("INSTALLING"):abort(409,"Model preparation in progress")
             data=request.get_json()
-            if isinstance(data,dict) and 'prompt' in data and request.headers.get("X-Gufo-Templates")!="1":
+            if isinstance(data,dict) and ('prompt' in data or 'controls' in data) and request.headers.get("X-Gufo-Templates")!="1":
                 abort(403,"Edit prompts on the server.")
             document = save_document(config_path, change_preset(document,data))
             sync = app.config.get("CONTEXT_SAVED")
@@ -519,6 +520,10 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
                       "modified": values != resolved_settings(document, preset["id"]),
                       "settings": values}
             with status_lock:
+                manager.kv_ssd_emergency = values["kv_ssd_emergency"]
+                manager.dynamic_experts = dynamic_experts(values)
+                manager.kv_q8 = values["kv_q8"]
+                manager.kv_context = values["context"] if values["kv_offload"] else 0
                 state = manager.start(command, values["port"], values["served_model_name"], host=values["host"])
                 manager.budget_settings = {k: values[k] for k in ("reasoning_budget", "reasoning_effort", "adaptive_reasoning", "think", "model_family", "preserve_thinking")}
                 manager.last_budget = None

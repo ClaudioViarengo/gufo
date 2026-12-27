@@ -424,7 +424,7 @@ public:
   [[nodiscard]] TextRunnerResourceClaim ResourceClaim() const override {
     const auto mode = speculative_ ? gufo::core::SessionMode::kSpeculative
                                    : gufo::core::SessionMode::kAutoregressive;
-    const auto session_bytes = model_->SessionBytes(mode, max_context_);
+    const auto session_bytes = model_->SessionBytes(mode, max_context_, true);
     std::optional<std::size_t> capacity;
     if (const auto memory = gufo::hip::QueryAdmissionMemory()) {
       const auto deferred = model_->DeferredScratchBytes();
@@ -1035,6 +1035,12 @@ public:
   /// memory; the pair then uses the narrower width (LimitTpDecodeRows), since
   /// it shapes each decode step's exchanges.
   void FitCopyRows(std::size_t sessions) {
+    // The dynamic pool is sized after registration. Never budget its free
+    // space for a second wide speculative pass or its rollback scratch.
+    if (std::getenv("GUFO_DYNAMIC_EXPERTS")) {
+      model_->LimitCopyRows(8);
+      return;
+    }
     std::size_t free_bytes = 0, total_bytes = 0;
     if (!speculative_ ||
         mem::MemGetInfo(&free_bytes, &total_bytes) != hipSuccess)
@@ -1227,6 +1233,13 @@ std::shared_ptr<ext::TextModelRunner> CreateRunner(
       return nullptr;
     }
     ids.draft_scheme = ext::kGgufIdentityScheme;
+  }
+  if (std::getenv("GUFO_DYNAMIC_EXPERTS") &&
+      (options.session_count > 1 || tp || std::getenv("GUFO_KV_Q8") ||
+       !std::getenv("GUFO_EXPERT_LAYERS"))) {
+    if (error)
+      *error = "Dynamic Q6_K weights require one session and GPU FP16 KV";
+    return nullptr;
   }
   std::string tp_identity;
   if (tp) {

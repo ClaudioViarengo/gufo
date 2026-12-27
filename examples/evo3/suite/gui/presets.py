@@ -12,6 +12,39 @@ from settings import validate_settings
 
 LAUNCHER_FIELDS = ("executable", "models_dir", "host", "port")
 MAX_PRESETS = 100
+
+# Optional per-template overrides. Absent keys keep the previous behavior.
+PLUGIN_FLAGS = ("targeted", "page_reads", "dedup", "restore_request", "handoff",
+                "pause_reads", "pause_search", "check_once", "progress_hint",
+                "npu_required", "npu_rules", "npu_pages", "npu_prefetch")
+FLAGS = (*PLUGIN_FLAGS, "script_hint", "repeat_hint", "review_hint", "tool_stop",
+         "text_loop", "reasoning_loop", "near_match", "recover", "retry_tuning",
+         "tune_temperature", "tune_min_p", "tune_repeat_penalty", "tune_repeat_last_n",
+         "clean_context", "retry_prefix", "halve", "quarter", "summary_cap",
+         "release_lm", "inspect_prompt", "write_guard", "preview_write")
+CONTROL_DEFAULTS = {k: k != "write_guard" for k in FLAGS}
+RANGES = {"tool_cycles": (4,4,12), "stream_cycles": (4,3,8), "attempts": (3,1,3),
+          "retry_output": (1536,64,8192), "retry_reasoning": (512,0,8192),
+          "page_lines": (120,1,1000), "focus_lines": (48,1,1000),
+          "summary_tokens": (1024,64,8192)}
+CONTROL_DEFAULTS.update({k:v[0] for k,v in RANGES.items()})
+
+
+def checked_controls(values):
+    if not isinstance(values,dict) or set(values)-CONTROL_DEFAULTS.keys():
+        raise ValueError("Invalid template controls")
+    for k,v in values.items():
+        if k in RANGES:
+            _,lo,hi=RANGES[k]
+            if type(v) is int and lo<=v<=hi:continue
+        elif type(v) is bool:continue
+        raise ValueError("Invalid template control "+k)
+    return dict(values)
+
+
+def client_controls(values):
+    return {k:values.get(k,CONTROL_DEFAULTS[k]) for k in (*PLUGIN_FLAGS,"page_lines","focus_lines")}
+
 EXPORT_FORMAT = "gufo-presets"
 
 
@@ -80,9 +113,10 @@ def validate_document(document):
     result = deepcopy(document)
     ids, names = set(), set()
     for preset in result["presets"]:
-        if not isinstance(preset, dict) or set(preset)-{"prompt","npu_search"} != {"id", "name", "settings"}:
+        if not isinstance(preset, dict) or set(preset)-{"prompt","npu_search","controls"} != {"id", "name", "settings"}:
             raise ValueError("Invalid preset.")
         if type(preset.get("npu_search",True)) is not bool:raise ValueError("Invalid NPU search setting.")
+        if "controls" in preset:checked_controls(preset["controls"])
         if "prompt" in preset:preset["prompt"]=checked_prompt(preset["prompt"])
         preset_id = preset["id"]
         if not isinstance(preset_id, str) or not preset_id or len(preset_id) > 80 or preset_id in ids:
@@ -193,7 +227,7 @@ def import_presets(document, request):
         raise ValueError(f"Importing {len(incoming)} presets would exceed the limit of {MAX_PRESETS}.")
     names = {preset["name"].casefold() for preset in result["presets"]}
     for item in incoming:
-        if not isinstance(item, dict) or set(item)-{"prompt","npu_search"} != {"name", "settings"}:
+        if not isinstance(item, dict) or set(item)-{"prompt","npu_search","controls"} != {"name", "settings"}:
             raise ValueError("Invalid preset in the backup file.")
         name = validate_name(item["name"])
         if not isinstance(item["settings"], dict):
@@ -208,6 +242,7 @@ def import_presets(document, request):
         if any(p["settings"]["served_model_name"]==values["served_model_name"] for p in result["presets"]):
             values["served_model_name"]="template-"+uuid.uuid4().hex[:16]
         result["presets"].append({"id": uuid.uuid4().hex, "name": name,
+                                  **({"controls":checked_controls(item["controls"])} if "controls" in item else {}),
                                   **({"npu_search":item["npu_search"]} if "npu_search" in item else {}),
                                   **({"prompt":checked_prompt(item["prompt"])} if "prompt" in item else {}),
                                   "settings": {key: value for key, value in values.items()
@@ -218,7 +253,7 @@ def import_presets(document, request):
 
 def change_preset(document, request):
     """Return a validated copy. The caller persists it before replacing live state."""
-    if not isinstance(request, dict) or set(request) - {"action", "id", "name", "settings", "revision", "prompt", "npu_search"}:
+    if not isinstance(request, dict) or set(request) - {"action", "id", "name", "settings", "revision", "prompt", "npu_search", "controls"}:
         raise ValueError("Invalid preset request.")
     if type(request.get("revision")) is not int or request["revision"] != document["revision"]:
         raise ValueError("Presets changed in another tab. Reload before saving.")
@@ -232,6 +267,7 @@ def change_preset(document, request):
     if action in ("save", "create"):
         values = validate_settings(request.get("settings"))
         if "npu_search" in request:preset["npu_search"]=request["npu_search"]
+        if "controls" in request:preset["controls"]=checked_controls(request["controls"])
         if "prompt" in request:preset["prompt"]=checked_prompt(request["prompt"])
         # Every saved profile is independently addressable by OpenCode.
         api = values["served_model_name"]

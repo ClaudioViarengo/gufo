@@ -217,7 +217,7 @@ public:
   }
   /// Worst-case private device state, including the configured rollback cap.
   [[nodiscard]] std::size_t SessionBytes(core::SessionMode mode,
-                                         std::uint32_t context) const;
+                                         std::uint32_t context, bool plan = false) const;
   /// The part of SessionBytes() a session maps only as it writes it (K/V
   /// regions); zero without demand mapping.
   [[nodiscard]] std::size_t DemandMappedBytes(core::SessionMode mode,

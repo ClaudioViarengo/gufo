@@ -91,6 +91,45 @@ function updateControls() {
   const state = runtime.state;
   const active = isServerActive();
   if(form){
+    const live=state.running?.settings,mem=$("memory-active");
+    const info=[];
+    const addMetric=(key,value)=>info.push({key,value});
+    if(active&&(live?.kv_offload||live?.kv_q8||live?.weight_offload))addMetric("stat-kv",live.kv_q8?"KV Q8":"KV FP16");
+    if(active&&live?.weight_offload&&!live.kv_q8){
+      const metrics=state.expert_stats||{};
+      const released=((metrics.freed_bytes||0)/2**30).toLocaleString(document.documentElement.lang,{maximumFractionDigits:2});
+      addMetric("stat-space",$("weight_offload").nextElementSibling.textContent+" · "+(state.expert_layers||0)+"/40 · "+released+" GiB");
+      if(metrics.fetched){
+        const number=n=>(n||0).toLocaleString(document.documentElement.lang);
+        addMetric("stat-loaded",t("Experts loaded")+" "+number(metrics.fetched)+" · "+t("Replaced")+" "+number(metrics.evicted));
+        addMetric("stat-hits",t("Expert cache hits")+" "+number(metrics.hits));
+        if(metrics.predicted)addMetric("stat-predicted",t("Prefetches used")+" "+number(metrics.useful)+"/"+number(metrics.predicted));
+        if(metrics.dma)addMetric("stat-dma",t("Async copies")+" "+number(metrics.dma));
+      }
+    }
+    if(active&&(live?.kv_offload||(live?.weight_offload&&!live.kv_q8))){
+      const gpuTokens=(state.kv_gpu_rows??0).toLocaleString(document.documentElement.lang);
+      const levels=["GPU · "+gpuTokens+" token"];
+      if(state.kv_tiers?.includes("ram"))levels.push("RAM");
+      if(state.kv_offload_bytes>0)levels.push("SSD "+(state.kv_offload_bytes/2**20).toLocaleString(undefined,{maximumFractionDigits:1})+" MiB");
+      addMetric("stat-gpu",levels.join(" → "));
+    }
+    if(active&&live?.dynamic_memory)addMetric("stat-reserve",$("dynamic_memory").nextElementSibling.textContent+" · "+live.memory_reserve_gib+" GiB");
+    mem.hidden=!info.length;
+    // Keep the active help target stable while the counters update.
+    info.forEach(({key,value},i)=>{
+      let item=mem.children[i];
+      if(item?.dataset.paramHelp!==key){
+        const span=document.createElement("span");
+        span.dataset.paramHelp=key;
+        span.tabIndex=0;
+        if(item)item.replaceWith(span);
+        else mem.append(span);
+        item=span;
+      }
+      if(item.textContent!==value)item.textContent=value;
+    });
+    while(mem.children.length>info.length)mem.lastElementChild.remove();
     const context=Number($("context").value);
     const features=[context?context.toLocaleString(document.documentElement.lang)+" token":"",
       $("speculative").value==="dflash2"?"DFlash2":"",$("mmproj").value?"Vision":""].filter(Boolean).join("  ·  ");
@@ -322,3 +361,4 @@ updateControls();
     runtime.poll();
   } catch (error) { notice("Could not load settings. {detail}", false, { detail: error.message }); }
 })();
+import "./parameter-help.js";

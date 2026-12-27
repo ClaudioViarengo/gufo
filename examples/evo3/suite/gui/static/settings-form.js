@@ -476,8 +476,23 @@ export function createSettingsForm(initial, families, modes, onEdit, initialExte
     $("reasoning_effort").disabled=noReasoning;
     $("think").disabled=$("model_family").value==="qwen3moe_42b";
     $("preserve_thinking").disabled=noReasoning;
-    $("cache_ram_gib").disabled = $("cache_ram_off").checked;
-    $("disk-cache-options").disabled = !$("cache_disk").checked;
+    const offload=$("kv_offload"),dynamic=$("dynamic_memory").checked;
+    const q8=$("kv_q8"),weights=$("weight_offload");
+    offload.disabled=weights.disabled=q8.disabled=$("model_family").value!=="qwen4_35b_a3b";
+    if(offload.disabled)offload.checked=weights.checked=q8.checked=false;
+    if(!offload.disabled){
+      weights.disabled=q8.checked&&!weights.checked;
+      q8.disabled=weights.checked&&!q8.checked;
+      offload.disabled=weights.checked&&!q8.checked;
+    }
+    $("kv-emergency-row").hidden=offload.disabled||!offload.checked||Number($("context").value)<=260000;
+    $("kv_ssd_emergency").disabled=$("kv-emergency-row").hidden;
+    const managed=offload.checked||q8.checked||weights.checked;
+    $("cache_ram_off").disabled=$("cache_disk").disabled=managed;
+    $("cache_ram_gib").disabled = managed || $("cache_ram_off").checked;
+    $("disk-cache-options").disabled = managed || !$("cache_disk").checked;
+    $("memory-reserve-row").hidden=!dynamic;
+    $("memory_reserve_gib").disabled=!dynamic;
     const warning = $("family-warning");
     warning.hidden = !family.provider || !extensionInfo.available
       || extensionInfo.providers?.some((provider) => provider.id === family.provider && provider.available);

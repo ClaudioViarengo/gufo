@@ -88,6 +88,15 @@ def gateway(gui,manager,config,key,refresh):
             (write_guard.set if data['enabled'] else write_guard.clear)()
         return jsonify(**activity.preview(request.args.get('id')),enabled=write_guard.is_set())
 
+    @gui.get('/api/effective-instructions')
+    def effective_instructions():
+        if request.headers.get('X-Gufo-Templates')!='1' or request.remote_addr not in ('127.0.0.1','::1'):
+            return jsonify(error="Local dashboard only"),403
+        template=request.args.get('template','')
+        saved=presets.find_preset(presets.load_document(config),template)
+        if not saved.get('controls',{}).get('inspect_prompt',True):return jsonify(rows=[],disabled=True)
+        return jsonify(activity.system_history(template,request.args.get('id')))
+
     @gui.get('/api/performance/activity')
     def live_activity():
         return jsonify(activity.get(request.args.get('id')))
@@ -165,7 +174,7 @@ def gateway(gui,manager,config,key,refresh):
                 continue
             name=v['served_model_name']
             if name in rows:raise Problem(409,'duplicate_model','Assegna nomi API distinti ai preset.')
-            rows[name]=dict(settings=v,preset_id=p['id'],label=p.get('name',name),npu_search=p.get('npu_search',True),prompt=p.get('prompt',{}))
+            rows[name]=dict(settings=v,preset_id=p['id'],label=p.get('name',name),controls={**presets.CONTROL_DEFAULTS,**p.get('controls',{})},npu_search=p.get('npu_search',True),prompt=p.get('prompt',{}))
         return rows
 
 
@@ -210,7 +219,8 @@ def gateway(gui,manager,config,key,refresh):
         try:
             data=request.get_json()
             if isinstance(data,dict) and data.get('action')=='policy':
-                return jsonify(npu_search=select(data.get('model'))['npu_search'])
+                row=select(data.get('model'))
+                return jsonify(npu_search=row['npu_search'],controls=presets.client_controls(row['controls']))
             return jsonify(gui.extensions['x3_index'].lease(data))
         except (RuntimeError,OSError,ValueError) as err:
             raise Problem(400,'project_unavailable',str(err)) from err
@@ -282,7 +292,7 @@ def gateway(gui,manager,config,key,refresh):
                 s=manager.snapshot()
             if s['state'] not in ('loading','ready'):
                 # Preserve the desktop API's memory policy: only idle LM Studio models.
-                release_lm_studio()
+                if row["controls"]["release_lm"]:release_lm_studio()
                 control('start',dict(settings=row['settings'],preset_id=row['preset_id']))
                 s=manager.snapshot()
             pid=s['pid']
@@ -328,13 +338,18 @@ def gateway(gui,manager,config,key,refresh):
             obj.update(cache_persist=False,cache_capture=False)
             custom=True
         ephemeral=getattr(g,'ephemeral',False)
-        call.guard=write_guard.is_set()
+        policy=call.controls=row['controls']
+        call.template_id=row['preset_id']
+        call.guard=policy['write_guard'] or write_guard.is_set()
         s=ensure(canonical,row)
         call.model=s.get('model_name') or ''
         port=engine(s)
         progress=request.headers.get('X-Gufo-Progress','')
         if field in ('messages','input') and not progress.startswith('compaction/'):
             loop=adaptive.tool_cycle(obj[field])
+            if loop["state"]=="stop" and (not policy["tool_stop"] or loop["identical"]<policy["tool_cycles"]):
+                loop["state"]="review"
+            if loop["state"]=="review" and not policy["review_hint"]:loop["state"]="watch"
             call.loop_info=loop
             manager.last_loop=dict(loop,pid=s['pid'],model=canonical)
             if loop['state']=='stop':
@@ -351,12 +366,12 @@ def gateway(gui,manager,config,key,refresh):
                 obj.pop('parallel_tool_calls',None)
                 # The recovery turn is a short conclusion, not another extended generation.
                 cap='max_output_tokens' if field=='input' else ('max_completion_tokens' if 'max_completion_tokens' in obj else 'max_tokens')
-                for k,ceiling in ((cap,1536),('reasoning_budget_tokens',512)):
+                for k,ceiling in ((cap,policy['retry_output']),('reasoning_budget_tokens',policy['retry_reasoning'])):
                     old=obj.get(k)
                     if old is None or type(old) is int and (old<0 or old>ceiling):obj[k]=ceiling
                 custom=True
             else:
-                instruction=adaptive.supervision(loop,obj.get('tools'))
+                instruction=adaptive.supervision(loop,obj.get('tools'),policy)
                 if instruction:
                     system_prompts.inject(obj,field,instruction)
                     custom=True
@@ -380,8 +395,8 @@ def gateway(gui,manager,config,key,refresh):
             signal=re.fullmatch(r'(primary|compaction|decision)/([012])',request.headers.get('X-Gufo-Progress','')) if field=='messages' else None
             if field in ('messages','input'):
                 settings=getattr(manager,'budget_settings',{})
-                if signal:adaptive.agent_history(obj,settings,signal)
-                budget=adaptive.apply(obj,settings,signal)
+                if signal and policy["clean_context"]:adaptive.agent_history(obj,settings,signal)
+                budget=adaptive.apply(obj,settings,signal,policy)
                 call.set_reasoning(obj,field,settings)
                 if budget is not None:
                     last=getattr(manager,'last_budget',None) or {}
@@ -395,6 +410,7 @@ def gateway(gui,manager,config,key,refresh):
                 headers['X-Gufo-Client']='opencode'
             body=json.dumps(obj,ensure_ascii=False).encode() if custom or renamed or signal or client is not None or tagged or budget is not None else request.get_data()
             conn.request('POST','/v1'+request.path,body=body,headers=headers)
+            call.capture_instructions(obj)
             upstream=conn.getresponse()
             mime=upstream.getheader('Content-Type','application/json')
             if upstream.status>=400:

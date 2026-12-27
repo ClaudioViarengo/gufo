@@ -100,7 +100,30 @@
           <div><label for="presence_penalty" data-i18n="Presence penalty">Presence penalty</label><input id="presence_penalty" name="presence_penalty" type="number" min="-2" max="2" step="any" required></div>
         </div>
 </div></details>
-<details class="fold" ><summary><span  data-i18n="Memory and cache">Memory and cache</span></summary><div class="fold-body"><div class="field-grid"><div><label for="cache_ram_gib" data-i18n="RAM cache (GiB)">RAM cache (GiB)</label><input id="cache_ram_gib" name="cache_ram_gib" type="number" min="0" max="65536" step="1" required><small class="hint" data-i18n="0 for automatic sizing">0 for automatic sizing</small></div><div><label for="sessions" data-i18n="Sessions">Sessions</label><input id="sessions" name="sessions" type="number" min="1" max="64" step="1" required></div></div><label class="check-label"><input id="cache_ram_off" name="cache_ram_off" type="checkbox"><span  data-i18n="Disable RAM cache">Disable RAM cache</span></label><label class="check-label"><input id="cache_disk" name="cache_disk" type="checkbox"> <span class="i18n-text" data-i18n="Enable disk continuation cache">Enable disk continuation cache</span></label>
+<details class="fold" ><summary><span  data-i18n="Memory and cache">Memory and cache</span></summary><div class="fold-body">
+  <div class="memory-policies">
+    <div>
+      <label class="check-label"><input id="weight_offload" name="weight_offload" type="checkbox" aria-describedby="weight-help"><span data-i18n="Dynamic MoE weight offloading">Dynamic MoE weight offloading</span></label>
+      <small id="weight-help" class="hint" data-i18n="Q6_K starts fully resident. Swap experts from the GGUF only as the actual context grows. FP16 KV stays on GPU. Disable this option to use KV offloading or Q8.">Q6_K starts fully resident. Swap experts from the GGUF only as the actual context grows. FP16 KV stays on GPU. Disable this option to use KV offloading or Q8.</small>
+    </div>
+    <div>
+      <label class="check-label"><input id="kv_offload" name="kv_offload" type="checkbox" aria-describedby="kv-help"><span>KV Cache Offloading</span></label>
+      <label id="kv-emergency-row" class="check-label"><input id="kv_ssd_emergency" name="kv_ssd_emergency" type="checkbox"><span data-i18n="Emergency SSD · last 8,192 tokens only">Emergency SSD · last 8,192 tokens only</span></label>
+      <small id="kv-help" class="hint" data-i18n="Prefer the entire window on GPU. Keep at least the first 260,000 positions on GPU, using RAM for overflow.">Prefer the entire window on GPU. Keep at least the first 260,000 positions on GPU, using RAM for overflow.</small>
+    </div>
+    <div>
+      <label class="check-label"><input id="kv_q8" name="kv_q8" type="checkbox" aria-describedby="kv-q8-help"><span data-i18n="Q8 KV quantization">Q8 KV quantization</span></label>
+      <small id="kv-q8-help" class="hint" data-i18n="Optional with or without offloading. Reduces KV size but may affect accuracy and speed.">Optional with or without offloading. Reduces KV size but may affect accuracy and speed.</small>
+    </div>
+    <div>
+      <label class="check-label"><input id="dynamic_memory" name="dynamic_memory" type="checkbox"><span data-i18n="Dynamic memory management">Dynamic memory management</span></label>
+      <small class="hint" data-i18n="Reclaim idle cache under memory pressure. Auto RAM cache is capped at 4 GiB.">Reclaim idle cache under memory pressure. Auto RAM cache is capped at 4 GiB.</small>
+      <div id="memory-reserve-row" hidden><label for="memory_reserve_gib" data-i18n="RAM reserve (GiB)">RAM reserve (GiB)</label><input id="memory_reserve_gib" name="memory_reserve_gib" type="number" min="4" max="32" step="1" required></div>
+    </div>
+  </div>
+  <small class="hint" data-i18n="Weight and KV options require Qwen4 35B and one session. Saved checkpoints are disabled.">Weight and KV options require Qwen4 35B and one session. Saved checkpoints are disabled.</small>
+  <div id="memory-active" class="hint" hidden></div>
+  <div class="field-grid"><div><label for="cache_ram_gib" data-i18n="RAM cache (GiB)">RAM cache (GiB)</label><input id="cache_ram_gib" name="cache_ram_gib" type="number" min="0" max="65536" step="1" required><small class="hint" data-i18n="0 for automatic sizing">0 for automatic sizing</small></div><div><label for="sessions" data-i18n="Sessions">Sessions</label><input id="sessions" name="sessions" type="number" min="1" max="64" step="1" required></div></div><label class="check-label"><input id="cache_ram_off" name="cache_ram_off" type="checkbox"><span  data-i18n="Disable RAM cache">Disable RAM cache</span></label><label class="check-label"><input id="cache_disk" name="cache_disk" type="checkbox"> <span class="i18n-text" data-i18n="Enable disk continuation cache">Enable disk continuation cache</span></label>
         
         <fieldset id="disk-cache-options"><legend data-i18n="Disk cache settings">Disk cache settings</legend>
           <label hidden for="cache_disk_dir" data-i18n="Cache folder">Cache folder</label>

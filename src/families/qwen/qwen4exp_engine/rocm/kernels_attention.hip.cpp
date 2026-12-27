@@ -2030,3 +2030,62 @@ void AttentionBatch(const float* q, const std::uint32_t* mask,
 }
 
 }  // namespace gufo::models::qwen4exp::rocm
+
+// One scale per 32 values. FP32 scales keep subnormal FP16 inputs usable.
+// Only committed KV rows are packed; attention itself continues in FP16.
+namespace gufo::models::qwen4exp::rocm {
+namespace {
+struct KvBlock8 {
+  float scale;
+  signed char values[32];
+};
+static_assert(sizeof(KvBlock8) == 36);
+
+__global__ void PackKvKernel(const __half* src, KvBlock8* dst,
+                             std::size_t blocks) {
+  const auto group =
+      static_cast<std::size_t>(blockIdx.x) * 8 + threadIdx.x / 32;
+  if (group >= blocks)
+    return;
+  const unsigned lane = threadIdx.x % 32;
+  const float value = __half2float(src[group * 32 + lane]);
+  float peak = fabsf(value);
+  for (unsigned mask = 16; mask; mask >>= 1)
+    peak = fmaxf(peak, __shfl_xor(peak, mask, 32));
+  const float scale = peak / 127.0f;
+  if (!lane)
+    dst[group].scale = scale;
+  dst[group].values[lane] = static_cast<signed char>(
+      scale > 0.0f ? fminf(127.0f, fmaxf(-127.0f, nearbyintf(value / scale)))
+                   : 0.0f);
+}
+
+__global__ void UnpackKvKernel(const KvBlock8* src, __half* dst,
+                               std::size_t blocks) {
+  const auto group =
+      static_cast<std::size_t>(blockIdx.x) * 8 + threadIdx.x / 32;
+  if (group >= blocks)
+    return;
+  const unsigned lane = threadIdx.x % 32;
+  dst[group * 32 + lane] = __float2half(
+      src[group].scale * static_cast<float>(src[group].values[lane]));
+}
+}  // namespace
+
+bool ConvertKv8(void* raw, void* quantized, std::size_t bytes, bool pack,
+                hipStream_t stream) {
+  if (!bytes)
+    return true;
+  const auto blocks = bytes / 64;
+  auto* half = static_cast<__half*>(raw);
+  auto* data = static_cast<KvBlock8*>(quantized);
+  const dim3 grid(static_cast<unsigned>((blocks + 7) / 8));
+  if (pack)
+    hipLaunchKernelGGL(PackKvKernel, grid, dim3(256), 0, stream, half, data,
+                       blocks);
+  else
+    hipLaunchKernelGGL(UnpackKvKernel, grid, dim3(256), 0, stream, data, half,
+                       blocks);
+  return hipGetLastError() == hipSuccess;
+}
+}  // namespace gufo::models::qwen4exp::rocm

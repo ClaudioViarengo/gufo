@@ -82,7 +82,7 @@ def build_command(values, *, check_files=False, extension_info=None):
             check_gguf(projector, "Vision projector")
         if draft is not None:
             check_gguf(draft, DRAFT_MODES[settings["speculative"]]["label"], sharded=True)
-        if settings["cache_disk"]:
+        if settings["cache_disk"] and not (settings["kv_offload"] or settings["kv_q8"] or settings["weight_offload"]):
             directory = Path(settings["cache_disk_dir"])
             if any(path.exists() and not path.is_dir() for path in (directory, *directory.parents)):
                 raise ValueError("Disk cache: choose a folder, not a file.")
@@ -128,11 +128,14 @@ def build_command(values, *, check_files=False, extension_info=None):
     if settings["reasoning_budget"] >= 0:
         command.extend(["--reasoning-budget", str(settings["reasoning_budget"])])
     command.extend(["--preserve-thinking", settings["preserve_thinking"]])
-    if settings["cache_ram_off"]:
+    if settings["dynamic_memory"]:
+        command.extend(["--cache-ram-reserve-bytes",str(settings["memory_reserve_gib"] << 30)])
+    if settings["cache_ram_off"] or settings["kv_offload"] or settings["kv_q8"] or settings["weight_offload"]:
         command.extend(["--cache-ram-bytes", "off"])
-    elif settings["cache_ram_gib"]:
-        command.extend(["--cache-ram-bytes", str(settings["cache_ram_gib"] * 1024**3)])
-    if settings["cache_disk"]:
+    elif settings["cache_ram_gib"] or settings["dynamic_memory"]:
+        # Explicit reserve alone permits all remaining RAM. Cap Auto in this mode.
+        command.extend(["--cache-ram-bytes", str((settings["cache_ram_gib"] or 4) << 30)])
+    if settings["cache_disk"] and not (settings["kv_offload"] or settings["kv_q8"] or settings["weight_offload"]):
         command.extend(["--cache-disk", settings["cache_disk_dir"],
                         "--cache-disk-bytes", str(settings["cache_disk_gib"] * 1024**3),
                         "--cache-disk-staging-bytes", str(settings["cache_disk_staging_gib"] * 1024**3)])

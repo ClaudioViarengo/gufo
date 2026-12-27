@@ -1,3 +1,4 @@
+import {createPolicy} from "./template-controls.js";
 import { text,t,locale } from "./i18n.js";
 import { $, api, apiWithHeaders, notice } from "./api.js";
 import { sameSettings } from "./settings-form.js";
@@ -24,7 +25,9 @@ export function createPresets(initial, form, action, onChange, devices) {
   const promptData=()=>local?{prompt:{...read(fields[0]),negative:read(fields[1])}}:{};
   const promptDirty=()=>local&&fields.some(({area,toggle,saved})=>area.value!==saved().text||toggle.checked!==saved().enabled);
   $("template-prompt").hidden=!local;
+  const policy=createPolicy(initial,local,selected,onChange);
   function showPrompt(){
+    policy.load();
     npuSearch.checked=selected().npu_search!==false;
     for(const {area,toggle,saved} of fields){
       area.value=saved().text;toggle.checked=saved().enabled;
@@ -58,7 +61,7 @@ export function createPresets(initial, form, action, onChange, devices) {
   };
   $("new-template").hidden=!local;
   let activeGroup=null;
-  function dirty() { return npuSearch.checked!==(selected().npu_search!==false) || promptDirty() || devices.dirty() || !sameSettings(form.values(), savedValues()); }
+  function dirty() { return policy.dirty() || npuSearch.checked!==(selected().npu_search!==false) || promptDirty() || devices.dirty() || !sameSettings(form.values(), savedValues()); }
 
   function render() {
     promptState();
@@ -86,7 +89,7 @@ export function createPresets(initial, form, action, onChange, devices) {
   }
 
   async function change(request) {
-    if(request.action==="save"||request.action==="create")Object.assign(request,promptData(),{npu_search:npuSearch.checked});
+    if(request.action==="save"||request.action==="create")Object.assign(request,policy.data(),promptData(),{npu_search:npuSearch.checked});
     const result = await api("presets", { ...request, revision: document.revision });
     document = result.document;
     hasSaved = true;
@@ -227,5 +230,5 @@ export function createPresets(initial, form, action, onChange, devices) {
     }
   }
 
-  return { get id() { return selectedId; }, dirty, render, acceptContext, save, choose, available:()=>selected().available!==false&&!!selected().settings.model, model:()=>savedValues().served_model_name };
+  return { rows:()=>document.presets, get id() { return selectedId; }, dirty, render, acceptContext, save, choose, available:()=>selected().available!==false&&!!selected().settings.model, model:()=>savedValues().served_model_name };
 }

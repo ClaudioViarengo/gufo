@@ -3120,6 +3120,11 @@ TextGenerationScheduler::Request TextGenerationScheduler::Submit(
   request->prompt_context = std::move(metadata.prompt_context);
   request->lora =
       RequestLora(std::move(metadata.lora), request->prompt_context.get());
+  // A single-session managed KV runner retains its own live frontier.
+  // Never publish the aliased staging buffers as disk checkpoints.
+  if (std::getenv("GUFO_EXPERT_LAYERS") || std::getenv("GUFO_KV_OFFLOAD_DIR") ||
+      std::getenv("GUFO_KV_Q8"))
+    metadata.cache_persist = false;
   request->cache_prompt = metadata.cache_prompt;
   request->cache_persist = metadata.cache_persist;
   request->cache_capture = metadata.cache_capture;

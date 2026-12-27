@@ -59,6 +59,7 @@ struct DefaultStagesImpl {
 namespace gufo::models::qwen4exp::rocm {
 
 class Session;
+class KvSpill;
 class SnapshotAllocator;
 struct ArgmaxCandidate;
 struct SnapshotHeader;
@@ -191,6 +192,7 @@ private:
     float* ring{nullptr};          ///< GdnChainWords' update rows of this layer
   };
   struct AttentionState {
+    std::shared_ptr<KvSpill> spill;
     const qwen::vision::DeviceRope* rope{nullptr};
     __half* k_cache{nullptr};  ///< [max_context][kv_heads*d]
     __half* v_cache{nullptr};  ///< [max_context][kv_heads*d]
@@ -478,6 +480,8 @@ public:
       std::string* error_msg = nullptr) const;
   [[nodiscard]] bool EnsureRollback(Session& session, std::uint32_t depth,
                                     std::string* error_msg) const;
+  void PlanKv(core::SessionMode mode, std::uint32_t context,
+              std::size_t extra) const;
   /// Bytes one session's state takes: its declared state
   /// (DeclareSessionState) plus `rollback_depth` rollback rows.
   [[nodiscard]] std::size_t SessionBytes(core::SessionMode mode,
@@ -886,6 +890,8 @@ private:
     struct Layer {
       gufo::mem::StateBufferId conv{0};
       gufo::mem::StateBufferId state{0};
+      bool spill{false};
+      std::optional<gufo::mem::StateBufferId> packed;
       gufo::mem::StateBufferId k{0};
       gufo::mem::StateBufferId v{0};
       gufo::mem::StateBufferId index_k{0};
@@ -896,6 +902,7 @@ private:
     gufo::mem::StateDeclaration state;
     std::vector<Layer> layers;
     std::optional<gufo::mem::StateBufferId> ple_history, lora_scratch;
+    std::vector<gufo::mem::StateBufferId> expert_arenas;
     gufo::mem::StateBufferId control{0};
     /// MTP sessions only: `mtp` holds k, v, index_k and block_k.
     std::optional<Layer> mtp;
@@ -904,6 +911,11 @@ private:
     std::optional<gufo::mem::StateBufferId> mtp_draft_rows;
     gufo::mem::StateBufferId mtp_draft_ids{0};
   };
+  // Freeze the plan before admission. Creation and subsequent queries must
+  // use the same buffer shapes, even when free memory has changed.
+  mutable std::once_flag kv_plan_once_;
+  mutable std::size_t resident_rows_{static_cast<std::size_t>(-1)};
+  mutable unsigned kv_slots_{2};
   /// The state CreateSession() allocates and SessionBytes() and
   /// DemandMappedBytes() count.
   [[nodiscard]] SessionStateLayout DeclareSessionState(

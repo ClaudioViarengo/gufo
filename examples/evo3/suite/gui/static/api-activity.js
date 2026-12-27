@@ -8,11 +8,14 @@ export function drawLoop(node,info){
  Object.assign(labels,it?
    {cleaned:"Contesto ripulito",reviewing:"Rivalutazione",detected:"Ripetizione rilevata",recovering:"Recupero automatico",resumed:"Generazione ripresa",exhausted:"Tentativi esauriti",skipped:"Recupero escluso",failed:"Recupero non riuscito"}:
    {cleaned:"Context cleaned",reviewing:"Reassessment",detected:"Repetition detected",recovering:"Automatic recovery",resumed:"Generation resumed",exhausted:"Retries exhausted",skipped:"Recovery skipped",failed:"Recovery failed"});
+ const reasons=it?
+   {disabled:"Disattivato nel template",protected_media:"Contenuti protetti",tool_started:"Chiamata a strumento già iniziata",response_contract:"Formato richiesto incompatibile",open_reasoning:"Ragionamento ancora aperto"}:
+   {disabled:"Disabled in template",protected_media:"Protected media",tool_started:"Tool call already started",response_contract:"Incompatible response format",open_reasoning:"Open reasoning block"};
  const state=info?.state;
  node.hidden=!state;
  if(!state)return;
  const detail=info.maximum?" · "+info.attempt+"/"+info.maximum+" · "+(info.channel==="reasoning"?(it?"ragionamento":"reasoning"):(it?"testo":"text")):info.cycles?" · "+info.cycles+" × "+info.period+((state==="text"||state==="reasoning")?(it?" parole":" words"):(it?" chiamate":" calls")):"";
- node.textContent="Anti-loop · "+labels[state]+detail;
+ node.textContent="Anti-loop · "+labels[state]+detail+(reasons[info.reason]?" · "+reasons[info.reason]:"");
  node.style.color=["failed","exhausted","stop"].includes(state)?"var(--danger-ink)":state==="resumed"?"var(--ok-ink)":state==="clear"?"var(--muted)":"var(--ink)";
  node.style.fontWeight=state==="clear"?"500":"650";
  if(info.maximum){

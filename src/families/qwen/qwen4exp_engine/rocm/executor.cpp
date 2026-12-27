@@ -1,6 +1,8 @@
 #include "src/families/qwen/qwen4exp_engine/rocm/executor.hpp"
 
 #include "src/families/qwen/qwen4exp_engine/rocm/executor_internal.hpp"
+#include "src/families/qwen/qwen4exp_engine/rocm/expert_window.hpp"
+#include "src/families/qwen/qwen4exp_engine/rocm/kv_spill.hpp"
 #include "src/platform/os/module.hpp"
 
 namespace gufo::models::qwen4exp::rocm {
@@ -1083,7 +1085,9 @@ std::unique_ptr<Executor> Executor::Create(const DeviceModel& model,
   // A TP pass queues host work for every exchange (QueuePartial), which a
   // replayed graph would skip, and the two ranks would time their own
   // decode layouts; TP=2 keeps the serial, eager dispatch.
-  if (model.tp_world_size() > 1) {
+  if (std::getenv("GUFO_EXPERT_LAYERS") || model.tp_world_size() > 1 ||
+      Kv8Enabled() ||
+      (SpillDirectory() && options.max_context > kResidentKvRows)) {
     e->allow_decode_graphs_ = false;
     e->allow_decode_overlap_ = false;
   }
@@ -1461,7 +1465,14 @@ std::unique_ptr<Session> Executor::CreateSession(core::SessionMode mode,
     return nullptr;
   const auto& state = *s->state_;
   s->account_ = state.account();
+  if (!layout.expert_arenas.empty()) {
+    auto& win = *model_->layers().front().expert_window;
+    for (std::size_t i = 0; i < win.banks; ++i)
+      win.arena[i] = state.data<char>(layout.expert_arenas[i]);
+    win.Bind();
+  }
   s->allocated_bytes_ = state.allocated_bytes();
+  std::shared_ptr<KvSpill> previous;
   for (std::uint32_t il = 0; il < c.num_layers; ++il) {
     const auto& ids = layout.layers[il];
     if (c.IsLinearLayer(il)) {
@@ -1472,6 +1483,18 @@ std::unique_ptr<Session> Executor::CreateSession(core::SessionMode mode,
       auto& at = s->attention_[il];
       at.k_cache = state.data<__half>(ids.k);
       at.v_cache = state.data<__half>(ids.v);
+      if (ids.spill) {
+        at.spill = KvSpill::Create(
+            model_->trunk_heads().AttentionKvDim() * sizeof(__half),
+            max_context, resident_rows_, at.k_cache, at.v_cache,
+            ids.packed ? state.data<unsigned char>(*ids.packed) : nullptr,
+            error_msg);
+        if (!at.spill)
+          return nullptr;
+        if (previous && kv_slots_ == 2)
+          previous->Link(at.spill);
+        previous = at.spill;
+      }
       at.index_k = state.data<float>(ids.index_k);
       at.block_k = state.data<__half>(ids.block_k);
       s->kv_regions_.push_back(state.region(ids.k));
@@ -1506,6 +1529,10 @@ std::unique_ptr<Session> Executor::CreateSession(core::SessionMode mode,
   if (!Check(hipDeviceSynchronize(), "session init", error_msg)) {
     return nullptr;
   }
+  // Populate the shared storage before reporting ready. Short prompts
+  // must never pay a first-request reload or observe stale expert tags.
+  if (!layout.expert_arenas.empty() && !EnsureKv(*s, 0, 0, error_msg))
+    return nullptr;
   // The table starts with the special tokens; every other slot is empty.
   if (s->mtp_.draft_rows != nullptr &&
       (!ClearDraftRows(*s, 0, error_msg) ||
@@ -1902,6 +1929,100 @@ bool Executor::EnsureWideSegments(std::uint32_t segments,
 
 bool Executor::EnsureKv(Session& session, std::uint32_t trunk_end,
                         std::uint32_t mtp_end, std::string* error) const {
+  if (std::getenv("GUFO_DYNAMIC_EXPERTS") && !session.kv_regions_.empty()) {
+    const auto& layers = model_->layers();
+    const auto& win = layers.front().expert_window;
+    if (!win || !win->limit || gufo::mem::DemandMapped()) {
+      if (error)
+        *error = "Dynamic Q6_K requires a local single-session GPU";
+      return false;
+    }
+    const auto count = session.kv_regions_.size() / win->banks;
+    const auto width = session.kv_regions_.front()->shape().row_bytes;
+    const auto end = std::max<std::size_t>(trunk_end, session.position_);
+    if (!win->arena.front() || !win->baseline || !count || !width ||
+        count * win->banks != session.kv_regions_.size()) {
+      if (error)
+        *error = "Missing GPU expert workspace";
+      return false;
+    }
+    // One bank holds five consecutive K/V matrices at the bottom and
+    // projections in reverse layer order at the top. Only full sets of
+    // gate/up/down are made private. Repartition before writing this pass.
+    const auto stride = count * width;
+    const auto need = (end + kKvTileRows) * stride;
+    if (need > win->arena_bytes) {
+      if (error)
+        *error = "Context exceeds FP16 workspace";
+      return false;
+    }
+    const auto projection = win->SlotBytes() / 3;
+    const auto private_count = std::min<std::size_t>(
+        win->limit - 1,
+        ((win->arena_bytes - need) / projection) * win->banks / 3);
+    const auto shared = win->limit - private_count;
+    const auto used =
+        ((private_count * 3 + win->banks - 1) / win->banks) * projection;
+    const auto target = std::min<std::size_t>(
+        session.max_context_ + kKvTileRows, (win->arena_bytes - used) / stride);
+    if (win->rows != target || shared != win->shared) {
+      if (!Check(hipDeviceSynchronize(), "weight/KV boundary", error))
+        return false;
+      const auto keep =
+          std::min<std::size_t>({session.position_, win->rows, target});
+      if (!win->Move(count, width, target, keep)) {
+        if (error)
+          *error = "FP16 workspace move failed";
+        return false;
+      }
+      const auto prior = win->rows;
+      win->rows = target;
+      std::size_t idx = 0;
+      for (auto& a : session.attention_) {
+        if (!a.k_cache)
+          continue;
+        for (auto** cache : {&a.k_cache, &a.v_cache}) {
+          *cache = reinterpret_cast<__half*>(win->arena[idx / count] +
+                                             (idx % count) * target * width);
+          if (prior && target > prior &&
+              !Check(hipMemset(*cache + keep * (width / sizeof(__half)), 0,
+                               (target - keep) * width),
+                     "clear recycled KV", error))
+            return false;
+          ++idx;
+        }
+      }
+      if (win->shared < shared)
+        win->shared = shared;
+      while (win->shared > shared) {
+        if (!win->Restore(win->shared)) {
+          if (error)
+            *error = "Cannot reload expert weights";
+          return false;
+        }
+        if (win->shared == 2 &&
+            (win->tick || !std::ranges::all_of(
+                              win->tags, [](auto id) { return id == 1; }))) {
+          std::fill(win->tags.begin(), win->tags.end(), 0);
+          for (unsigned j = 0; j < 3; ++j) {
+            if (!win->Read(win->tensors[j].data,
+                           layers.front().expert_offsets[j],
+                           win->tags.size() * win->strides[j])) {
+              if (error)
+                *error = "Cannot restore resident expert weights";
+              return false;
+            }
+          }
+          std::fill(win->tags.begin(), win->tags.end(), 1);
+          win->ResetMap();
+          win->tick = 0;
+        }
+        --win->shared;
+      }
+      win->allocated_rows = target - kKvTileRows;
+      win->Report(end, win->allocated_rows);
+    }
+  }
   const auto ensure = [&](const auto& regions, std::size_t end) {
     for (const auto& region : regions) {
       if (!region->Ensure(end + kKvTileRows, error))
@@ -1953,6 +2074,13 @@ Executor::SessionStateLayout Executor::DeclareSessionState(
   const MixerHeads& heads = model_->trunk_heads();
   SessionStateLayout layout(kKvTileRows);
   auto& state = layout.state;
+  if (std::getenv("GUFO_DYNAMIC_EXPERTS") &&
+      model_->layers().front().expert_window) {
+    const auto bytes = model_->layers().front().expert_window->arena_bytes;
+    if (bytes)
+      for (std::size_t i = 0; i < ExpertWindow::banks; ++i)
+        layout.expert_arenas.push_back(state.Fixed(bytes));
+  }
   const std::size_t kv_row = heads.AttentionKvDim() * sizeof(__half);
   const std::size_t index_bytes =
       std::size_t{IndexerCapacity(c, options_.max_batch, max_context)} *
@@ -1964,10 +2092,40 @@ Executor::SessionStateLayout Executor::DeclareSessionState(
   const gufo::mem::RegionShape pooled{
       .row_bytes = c.indexer_head_dim * sizeof(__half),
       .rows = std::size_t{max_context} / c.compress_ratio + 1};
-  const auto attention = [&](std::size_t row_bytes) {
+  // Alternate full precision staging pairs. The next layer is fetched on
+  // a separate stream while the current pair is still in use. The draft
+  // and indexer keep their original, independent layouts.
+  unsigned attention_index = 0;
+  std::array<std::optional<SessionStateLayout::Layer>, 2> slots{};
+  const bool managed =
+      Kv8Enabled() || (SpillDirectory() && resident_rows_ < max_context);
+  const auto attention = [&](std::size_t row_bytes, bool spill = false,
+                             bool unused = false) {
     SessionStateLayout::Layer ids;
-    ids.k = state.Context({.row_bytes = row_bytes, .rows = max_context});
-    ids.v = state.Context({.row_bytes = row_bytes, .rows = max_context});
+    ids.spill = spill;
+    auto& shared = slots[attention_index++ % kv_slots_];
+    if (spill && shared) {
+      ids.k = shared->k;
+      ids.v = shared->v;
+    } else {
+      const auto rows = unused || (std::getenv("GUFO_DYNAMIC_EXPERTS") &&
+                                   attention_index <=
+                                       c.num_layers / c.full_attention_interval)
+                            ? 1u
+                            : max_context;
+      ids.k = state.Context({.row_bytes = row_bytes, .rows = rows});
+      ids.v = state.Context({.row_bytes = row_bytes, .rows = rows});
+      if (spill)
+        shared = ids;
+    }
+    if (spill) {
+      // The first 260k rows are charged up front for all attention layers.
+      // No allocation fallback may demote these rows to host or disk.
+      const auto prefix = std::min<std::size_t>(resident_rows_, max_context);
+      ids.packed =
+          state.Fixed(2 * (Kv8Enabled() ? (row_bytes / 64 * 36) * prefix
+                                        : row_bytes * (prefix + kKvTileRows)));
+    }
     ids.index_k = state.Fixed(index_bytes);
     ids.block_k = state.Whole(pooled);
     return ids;
@@ -1981,7 +2139,7 @@ Executor::SessionStateLayout Executor::DeclareSessionState(
       ids.state = state.Fixed(std::size_t{heads.ssm_v} * heads.ssm_dim *
                               heads.ssm_dim * sizeof(float));
     } else {
-      ids = attention(kv_row);
+      ids = attention(kv_row, managed);
     }
   }
   if (c.ple_layer >= 0)
@@ -1997,7 +2155,8 @@ Executor::SessionStateLayout Executor::DeclareSessionState(
         std::size_t{std::max(options_.max_speculative, max_copy_rows())} *
         c.HcDim() * sizeof(float));
     layout.mtp =
-        attention(model_->draft_heads().AttentionKvDim() * sizeof(__half));
+        attention(model_->draft_heads().AttentionKvDim() * sizeof(__half),
+                  false, ManagedKv() && !has_mtp());
     layout.mtp_h = state.Fixed(std::size_t{c.HcDim()} * sizeof(float));
     if (!model_->draft_output().empty()) {
       layout.mtp_draft_rows = state.Fixed(
@@ -2028,6 +2187,73 @@ std::size_t Executor::RollbackBytes(std::uint32_t depth) const noexcept {
                                                  heads.ssm_dim);
   return ((linear * conv + ple) * depth + linear * rollback_state) *
          sizeof(float);
+}
+
+void Executor::PlanKv(core::SessionMode mode, std::uint32_t context,
+                      std::size_t extra) const {
+  if (!ManagedKv())
+    return;
+  std::call_once(kv_plan_once_, [&] {
+    const auto sample = gufo::hip::QueryAdmissionMemory();
+    const auto deferred = DeferredScratchBytes();
+    const auto capacity = sample && sample->free_bytes > deferred
+                              ? sample->free_bytes - deferred
+                              : 0;
+    const auto claim = [&] {
+      return SessionBytes(mode, context, max_verify() - 1) + extra;
+    };
+    resident_rows_ = context;
+    if (std::getenv("GUFO_DYNAMIC_EXPERTS") &&
+        model_->layers().front().expert_window) {
+      auto& win = *model_->layers().front().expert_window;
+      const auto slots = win.SlotBytes() * (win.limit - 1);
+      const auto fixed = claim() + slots + (512ull << 20);
+      const auto stride =
+          2ull * model_->trunk_heads().AttentionKvDim() * sizeof(__half) *
+          (config().num_layers / config().full_attention_interval);
+      win.baseline =
+          capacity > fixed
+              ? std::min<std::size_t>(
+                    context, ((capacity - fixed) / stride / 8192) * 8192)
+              : 0;
+      if (auto* cap = std::getenv("GUFO_EXPERT_GPU_ROWS"))
+        win.baseline =
+            std::min<std::size_t>(win.baseline, std::strtoul(cap, nullptr, 10));
+      win.arena_bytes =
+          std::max<std::size_t>(slots + (win.baseline + kKvTileRows) * stride,
+                                (context + kKvTileRows) * stride) /
+          win.banks;
+      std::fprintf(stderr, "[balance] baseline=%zu\n", win.baseline);
+    }
+    // A native FP16 window needs no transfer slots at all. For quantized
+    // windows try double buffering first, then a single decode workspace.
+    if (Kv8Enabled() && claim() > capacity)
+      kv_slots_ = 1;
+    if (!std::getenv("GUFO_DYNAMIC_EXPERTS") && SpillDirectory() &&
+        context > kResidentKvRows && claim() > capacity) {
+      // A host tail is a last resort. Leave room both for the staging
+      // workspace and for the CPU pages, before running a large prompt.
+      kv_slots_ = 1;
+      resident_rows_ = kResidentKvRows;
+      const auto bytes =
+          (Kv8Enabled() ? 36 : 64) * 2ull *
+          (model_->trunk_heads().AttentionKvDim() * sizeof(__half) / 64) *
+          (config().num_layers / config().full_attention_interval);
+      const auto base = claim();
+      if (capacity > base) {
+        const auto add = (capacity - base) / bytes;
+        resident_rows_ +=
+            std::min<std::size_t>(context - resident_rows_, add / 2048 * 2048);
+      }
+    }
+    std::fprintf(stderr,
+                 "[kv] plan=%s gpu_tokens=%zu context=%u slots=%u q8=%d "
+                 "ssd_max_tokens=%zu\n",
+                 resident_rows_ == context ? "resident" : "tiered",
+                 resident_rows_, context,
+                 !Kv8Enabled() && resident_rows_ == context ? 0 : kv_slots_,
+                 int(Kv8Enabled()), KvDiskRows());
+  });
 }
 
 std::size_t Executor::DemandMappedBytes(core::SessionMode mode,
@@ -2159,10 +2385,16 @@ bool Executor::SetYarnFactor(Session& s, float factor, std::string* error_msg) {
   // A prefill checkpoint over these rows is consumed before the next
   // forward, which this precedes.
   for (auto& a : s.attention_) {
+    if (a.spill &&
+        !a.spill->Load(a.k_cache, nullptr, s.position_, stream_, error_msg))
+      return false;
     if (a.k_cache != nullptr && s.position_ != 0)
       RerotateKeys(a.k_cache, a.k_cache, 0, s.position_,
                    model_->trunk_heads().attn_kv, c.head_dim, c.rotary_dim, 1,
                    c.rope_theta, a.rope, from, to, stream_);
+    if (a.spill &&
+        !a.spill->Save(a.k_cache, nullptr, 0, s.position_, stream_, error_msg))
+      return false;
     if (a.block_k != nullptr && s.blocks_ != 0 && c.compress_ratio != 0)
       RerotateKeys(a.block_k, a.block_k, 0, s.blocks_, 1, c.indexer_head_dim,
                    c.rotary_dim, c.compress_ratio, c.rope_theta, a.rope, from,

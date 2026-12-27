@@ -71,7 +71,7 @@ class StreamCycle:
         self.count=0
         self.excluded=False
         self.partial=''
-    def feed(self,text):
+    def feed(self,text,cycles=4,near_match=True):
         if not isinstance(text,str) or not text:return
         text=self.partial+text
         if EXCLUDED.search(text):self.excluded=True
@@ -81,13 +81,13 @@ class StreamCycle:
             self.words.append(hash(part.casefold().strip(".,;:!?")))
             size=len(self.words)
             self.count+=1
-            if size<48 or self.count%4:continue
+            if size<12*cycles or self.count%4:continue
             w=list(self.words)
-            for n in range(12,min(256,size//4)+1):
+            for n in range(12,min(256,size//cycles)+1):
                 # Four equal-length blocks. Tolerate occasional substitutions,
                 # never compare or normalize outputs of different tool calls here.
                 if all(w[-k]!=w[-k-n] for k in (1,2,3)):continue
-                allowed=n//12
+                allowed=n//12 if near_match else 0
                 def near(offset):
                     changes=0
                     for j in range(1,n+1):
@@ -95,7 +95,7 @@ class StreamCycle:
                             changes+=1
                             if changes>allowed:return False
                     return True
-                if near(n) and near(2*n) and near(3*n):return n
+                if all(near(i*n) for i in range(1,cycles)):return n
 
 
 class Call:
@@ -116,6 +116,9 @@ class Call:
         self.loop_info=None
         self.stream_checks={}
         self.repeated=None
+        self.controls={}
+        self.template_id=None
+        self.instructions=[]
         self.chunk_id=None
         self.blocked=False
         self.output=''
@@ -137,11 +140,31 @@ class Call:
             self.phase=phase or ('error' if status>=400 else 'done')
             self.pending=''
 
+    def capture_instructions(self,body,attempt=0):
+        # Local GUI only. Never copy user messages, tool data or request headers.
+        if not self.controls.get('inspect_prompt',False):return
+        parts=[]
+        if isinstance(body.get('instructions'),str):
+            parts.append(dict(role='instructions',content=body['instructions']))
+        for key in ('messages','input'):
+            if not isinstance(body.get(key),list):continue
+            for m in body[key]:
+                if not isinstance(m,dict) or m.get('role') not in ('system','developer'):continue
+                content=m.get('content')
+                if isinstance(content,list):
+                    content=[x.get('text') for x in content if isinstance(x,dict) and isinstance(x.get('text'),str)]
+                if isinstance(content,(str,list)):parts.append(dict(role=m['role'],content=content))
+        size=len(json.dumps(parts,ensure_ascii=False).encode())
+        with self.lock:
+            self.instructions.append(dict(attempt=attempt,parts=parts if size<=262144 else [],oversize=size>262144))
+
     def scan(self,channel,text):
         if self.repeated or self.tools or not text or self.loop_info is None:return
         if channel not in self.stream_checks:self.stream_checks[channel]=StreamCycle()
-        period=self.stream_checks[channel].feed(text)
-        if period:self.repeated=dict(state=channel,period=period,cycles=4)
+        cycles=self.controls.get("stream_cycles",4)
+        period=self.stream_checks[channel].feed(text,cycles,self.controls.get("near_match",True))
+        if period and self.controls.get(channel+"_loop",True):
+            self.repeated=dict(state=channel,period=period,cycles=cycles)
 
     def text(self,part):
         # Reasoning is a separate channel. Suppress inline thought tags even across deltas.
@@ -322,8 +345,19 @@ class Activity:
             item=next((x for x in self.rows if x.id==selected),None)
         if not item:return dict(writes=[])
         with item.lock:
-            return dict(writes=[dict(index=i,**v.view()) for i,v in item.writes.items()],
+            return dict(writes=[dict(index=i,**v.view()) for i,v in item.writes.items()] if item.controls.get("preview_write",True) else [],
                         blocked=item.blocked,armed=item.guard)
+
+    def system_history(self,template_id,selected=None):
+        with self.lock:rows=list(self.rows)
+        result=[]
+        for c in rows:
+            with c.lock:
+                if c.template_id!=template_id or not c.instructions:continue
+                if selected:
+                    if c.id==selected:return dict(id=c.id,requests=list(c.instructions))
+                else:result.append(dict(id=c.id,at=round(c.started*1000),route=c.route,phase=c.phase))
+        return dict(rows=result)
 
     def get(self,selected=None):
         with self.lock:rows=list(self.rows)

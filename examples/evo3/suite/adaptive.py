@@ -89,7 +89,8 @@ PROGRESS_CHECK=(
 )
 
 
-def supervision(loop,tools):
+def supervision(loop,tools,controls=None):
+    controls=controls or {}
     state=loop['state']
     if state=='stop':return ''
     if state=='clear':
@@ -99,12 +100,14 @@ def supervision(loop,tools):
             if not isinstance(tool,dict):continue
             fn=tool.get('function',tool)
             if isinstance(fn,dict) and fn.get('name') in ('shell','execute','bash','powershell'):
-                return SCRIPT_CHECK
+                return SCRIPT_CHECK if controls.get("script_hint",True) else ""
         return ''
     changed=state in ('script','progress')
     notice=('Repeated actions produced different outcomes. Keep useful operations available. '
             if changed else 'GUFO detected repeated actions with identical results. ')
-    return notice+SCRIPT_CHECK+(' '+PROGRESS_CHECK if state in ('review','progress') else '')
+    review=state in ('review','progress') and controls.get("review_hint",True)
+    check=controls.get("repeat_hint",True)
+    return (notice+(SCRIPT_CHECK if check else '')+(' '+PROGRESS_CHECK if review else '')) if check or review else ''
 
 
 
@@ -174,7 +177,8 @@ def agent_history(body,settings,signal):
                 trimmed+=len(m.pop(key))
     return trimmed
 
-def apply(body,settings,signal=None):
+def apply(body,settings,signal=None,controls=None):
+    controls=controls or {}
     marker=body.pop('gufo_budget_job',None)
     job=read_job(marker,body.get('model',''))
     base=settings.get('reasoning_budget',-1)
@@ -190,9 +194,11 @@ def apply(body,settings,signal=None):
     tier=level(*counts) if enabled else 0
     if enabled and signal:
         tier=max(tier,int(signal[2]))
+    if tier>=2 and not controls.get('quarter',True):tier=1
+    if tier==1 and not controls.get('halve',True):tier=0
     limit=max(1,base//(1<<tier))
     # Reserve compute for the actual task. Summary text and final answers remain uncapped.
-    if enabled and signal and signal[1]=='compaction':limit=min(limit,1024)
+    if enabled and signal and signal[1]=='compaction' and controls.get('summary_cap',True):limit=min(limit,controls.get('summary_tokens',1024))
     requested=body.get('reasoning_budget_tokens')
     if requested is None:requested=body.get('thinking_budget_tokens')
     if requested is not None and (type(requested) is not int or requested < -1 or requested>2147483647):

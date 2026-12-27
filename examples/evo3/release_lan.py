@@ -24,6 +24,12 @@ def release(args):
     if sha(args.rc13)!=RC13:raise ValueError('Wrong RC13 Windows archive')
     full=build/(BASE+'-Windows-x64')
     with zipfile.ZipFile(args.rc13) as z:z.extractall(full)
+    # The stock RC13 executable cannot service disk-backed active KV.
+    candidate=args.kv_engine or ROOT.parents[1]/'build/x3/gufo.exe'
+    binary=candidate.read_bytes() if candidate.is_file() else b''
+    if not all(name in binary for name in (b'GUFO_KV_OFFLOAD_DIR',b'GUFO_KV_Q8')):
+        raise ValueError('Build the Windows KV engine first or pass --kv-engine PATH')
+    copy(candidate,full/'app/bin/gufo-x3-kv.exe')
     stage(full)
     client=build/(BASE+'-Client-x64')
     for f in (full/'app').rglob('*'):
@@ -50,4 +56,5 @@ def release(args):
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     for flag in ('build','out','rc13'):parser.add_argument('--'+flag,type=Path,required=True)
+    parser.add_argument('--kv-engine',type=Path)
     release(parser.parse_args())

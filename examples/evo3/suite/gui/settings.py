@@ -32,7 +32,7 @@ CORE_CLI_FLAGS = frozenset({
     "--temperature", "--top-k", "--top-p", "--min-p", "--seed",
     "--repeat-penalty", "--repeat-last-n", "--frequency-penalty",
     "--presence-penalty", "--reasoning-budget", "--reasoning-effort",
-    "--preserve-thinking", "--cache-ram-bytes", "--cache-disk",
+    "--preserve-thinking", "--cache-ram-reserve-bytes", "--cache-ram-bytes", "--cache-disk",
     "--cache-disk-bytes", "--cache-disk-staging-bytes", "--mmproj",
     "--speculative", "--mtp-model", "--dspark-model", "--dflash-model",
     "--draft-tokens", "--min-draft-tokens", "--draft-policy",
@@ -76,6 +76,12 @@ DEFAULTS = {
     "think": "on",
     "reasoning_effort": "auto",
     "preserve_thinking": "auto",
+    "kv_offload": False,
+    "weight_offload": False,
+    "kv_q8": False,
+    "kv_ssd_emergency": False,
+    "dynamic_memory": False,
+    "memory_reserve_gib": 6,
     "cache_ram_gib": 0,
     "cache_ram_off": False,
     "cache_disk": False,
@@ -106,6 +112,7 @@ INTEGER_LIMITS = {
     "reasoning_budget": (-1, 2**31 - 1),
     "port": (1, 65535), "sessions": (1, 64), "top_k": (0, 2**31 - 1),
     "seed": (-1, 2**53 - 1), "repeat_last_n": (0, 2**32 - 1),
+    "memory_reserve_gib": (4, 32),
     "cache_ram_gib": (0, 65536),
     "cache_disk_gib": (1, 65536), "cache_disk_staging_gib": (0, 65536),
 }
@@ -223,6 +230,11 @@ def validate_provider_options(raw):
     return normalized
 
 
+def dynamic_experts(values):
+    """The native router chooses how many layers to share at each KV growth."""
+    return values["weight_offload"] and not values["kv_q8"]
+
+
 def validate_settings(values):
     if not isinstance(values, dict) or set(values) - DEFAULTS.keys() - LEGACY_FIELDS:
         raise ValueError("Settings must contain only the supported launcher fields.")
@@ -282,5 +294,10 @@ def validate_settings(values):
         raise ValueError("served_model_name: enter the model name your API client will use.")
     if result["cache_disk"] and not result["cache_disk_dir"]:
         raise ValueError("cache_disk_dir: choose a folder when disk caching is enabled.")
+    if result["kv_offload"] or result["kv_q8"] or result["weight_offload"]:
+        if result["model_family"]!="qwen4_35b_a3b":
+            raise ValueError("Managed KV requires Qwen4 35B.")
+        if result["sessions"]!=1 or not result["context"]:
+            raise ValueError("Managed KV requires one session and an explicit context size.")
     validate_model_settings(result)
     return result

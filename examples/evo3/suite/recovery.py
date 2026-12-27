@@ -17,24 +17,47 @@ STEPS = (
 )
 
 
-def eligible(body, call):
-    if (call.tools or call.hidden or body.get('n',1)!=1 or body.get('response_format') not in (None,{'type':'text'})
+def skip_reason(body, call):
+    if call.tools:
+        return 'tool_started'
+    if (body.get('n',1)!=1 or body.get('response_format') not in (None,{'type':'text'})
             or body.get('tool_choice') not in (None,'none','auto') or body.get('function_call') not in (None,'none','auto')):
-        return False
-    if any(check.excluded for check in call.stream_checks.values()):return False
-    return not EXCLUDED.search(json.dumps(body.get('messages',[]),ensure_ascii=False))
+        return 'response_contract'
+    if call.hidden:
+        return 'open_reasoning'
+    if (any(check.excluded for check in call.stream_checks.values())
+            or EXCLUDED.search(json.dumps(body.get('messages',[]),ensure_ascii=False))):
+        return 'protected_media'
+    return None
 
 
-def prepare(body, attempt, prefix):
+def eligible(body, call):
+    return skip_reason(body, call) is None
+
+
+def closing_text(call):
+    """Never replay excluded messages, hidden text or partially executed tools."""
+    info=call.loop_info
+    if info.get('reason')=='protected_media':
+        return ("Non ho completato la verifica. Non posso proseguire automaticamente "
+                "con la parte relativa alle protezioni dei contenuti.")
+    if info['state'] in ('failed','exhausted'):
+        return "Non sono riuscito a completare la risposta. Il risultato rimane da verificare."
+    return ''
+
+
+def prepare(body, attempt, prefix, controls=None):
+    controls=controls or {}
     # Rebuild from the original client turn each time. Failed generations never enter history.
     obj=deepcopy(body)
-    obj.update(TUNING)
+    if controls.get("retry_tuning",True):
+        obj.update({k:v for k,v in TUNING.items() if controls.get("tune_"+k,True)})
     obj['stream']=True
     obj['stream_options']={'include_usage':True}
     for key in ('tools','functions','parallel_tool_calls','function_call','tool_choice','seed','thinking_budget_tokens'):
         obj.pop(key,None)
     key='max_completion_tokens' if obj.get('max_completion_tokens') is not None else 'max_tokens'
-    for k,ceiling in ((key,1536),('reasoning_budget_tokens',512)):
+    for k,ceiling in ((key,controls.get('retry_output',1536)),('reasoning_budget_tokens',controls.get('retry_reasoning',512))):
         old=body.get(k)
         if k=='reasoning_budget_tokens' and old is None:old=body.get('thinking_budget_tokens')
         obj[k]=min(old,ceiling) if type(old) is int and old>=0 else ceiling
@@ -54,7 +77,7 @@ def clean_prefix(call):
     scan=call.stream_checks['text']
     if call.truncated:return ''
     width=call.repeated['period']
-    keep=max(0,min(len(words),scan.count-4*width))
+    keep=max(0,min(len(words),scan.count-call.repeated['cycles']*width))
     while keep and keep+width<=len(words) and words[keep-1].group().casefold()==words[keep-1+width].group().casefold():
         keep-=1
     return call.output[:words[keep].start()].rstrip() if 0<keep<len(words) else ''
@@ -62,26 +85,32 @@ def clean_prefix(call):
 
 def recover(body,call,manager,pid,port,headers,stream=True):
     """Yield keepalives only; return a verified replacement or None."""
+    controls=call.controls
+    maximum=min(MAX_RETRIES,controls.get("attempts",MAX_RETRIES))
     seen=[]
-    def mark(state,attempt):
+    def mark(state,attempt,reason=None):
         if state not in seen:seen.append(state)
-        info=dict(state=state,attempt=attempt,maximum=MAX_RETRIES,channel=call.repeated['state'],stages=list(seen),
+        info=dict(state=state,attempt=attempt,maximum=maximum,channel=call.repeated['state'],stages=list(seen),
                   cycles=call.repeated['cycles'],period=call.repeated['period'])
+        if reason:info["reason"]=reason
         with call.lock:call.loop_info=info
         manager.last_loop=dict(info,pid=pid,model=call.model)
     mark('detected',0)
-    if not eligible(body,call):
-        mark('skipped',0)
+    reason=skip_reason(body,call)
+    if not reason and not controls.get("recover",True):reason="disabled"
+    if reason:
+        mark('skipped',0,reason)
         return None
-    context=clean_prefix(call) if stream else ''
-    mark('cleaned',0)
+    context=clean_prefix(call) if stream and controls.get("retry_prefix",True) else ''
+    if context:mark('cleaned',0)
     if stream:yield b': gufo\n\n'
-    for attempt in range(1,MAX_RETRIES+1):
+    for attempt in range(1,maximum+1):
         mark('reviewing',attempt)
-        request=prepare(body,attempt,context)
+        request=prepare(body,attempt,context,controls)
         mark('recovering',attempt)
         retry=Call(call.route,call.method)
         retry.loop_info={}
+        retry.controls=controls
         settings=getattr(manager,'budget_settings',{})
         retry.set_reasoning(request,'messages',settings if isinstance(settings,dict) else {})
         connection=http.client.HTTPConnection('127.0.0.1',port,timeout=180)
@@ -90,6 +119,7 @@ def recover(body,call,manager,pid,port,headers,stream=True):
                 mark('failed',attempt)
                 return None
             connection.request('POST','/v1/chat/completions',body=json.dumps(request,ensure_ascii=False).encode(),headers=headers)
+            call.capture_instructions(request,attempt)
             response=connection.getresponse()
             tap=Tap(retry,response.getheader('Content-Type',''))
             if response.status!=200 or not tap.stream:
@@ -112,19 +142,21 @@ def recover(body,call,manager,pid,port,headers,stream=True):
         finally:
             connection.close()
         if retry.tools or any(check.excluded for check in retry.stream_checks.values()):
-            mark('skipped',attempt)
+            mark('skipped',attempt,'tool_started' if retry.tools else 'protected_media')
             return None
-        if retry.finish=='error' or (not retry.finish and not retry.repeated):
+        if retry.finish=='error':
             mark('failed',attempt)
             return None
+        # A truncated retry is private and has no tools. Only publish a
+        # complete response, using the remaining attempts for an early EOF.
         if not retry.repeated and retry.finish=='stop' and not retry.hidden and retry.output.strip() and not retry.truncated:
             with call.lock:
                 call.reasoning=retry.reasoning
                 call.tokens,call.prompt=retry.tokens,retry.prompt
             mark('resumed',attempt)
             return retry
-        if stream and attempt<MAX_RETRIES:yield b': gufo\n\n'
-    mark('exhausted',MAX_RETRIES)
+        if stream and attempt<maximum:yield b': gufo\n\n'
+    mark('exhausted',maximum)
     return None
 
 
@@ -142,7 +174,12 @@ def finish_stream(body,call,manager,pid,port,headers):
             call.finish='stop'
         yield event(dict(content=text))
     else:
+        note=closing_text(call)
         call.finish='stream_loop'
+        if note:
+            text=('\n\n' if call.output else '')+note
+            with call.lock:call.text(text)
+            yield event(dict(content=text))
     yield event({},'stop')+b'data: [DONE]\n\n'
 
 
@@ -173,11 +210,14 @@ def finish_json(raw,body,call,manager,pid,port,headers):
     retry=yield from recover(body,call,manager,pid,port,headers,stream=False)
     if not retry:
         call.finish='stream_loop'
-        if call.loop_info['state']=='skipped':
+        note=closing_text(call)
+        if not note:
             yield raw
             return
         with call.lock:
-            call.output=clean_prefix(call)
+            prefix='' if call.loop_info.get('reason')=='protected_media' else clean_prefix(call)
+            call.output=(prefix+'\n\n' if prefix else '')+note
+            call.truncated=False
             original['choices']=[dict(index=0,finish_reason='stop',message=dict(role='assistant',content=call.output))]
         yield json.dumps(original,ensure_ascii=False).encode()
         return

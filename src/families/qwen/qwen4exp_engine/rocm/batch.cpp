@@ -968,7 +968,7 @@ bool Executor::GatedDenseBatch(const DeviceLayer& l, const float* x, float* out,
 
 bool Executor::MoeBatch(const DeviceLayer& l, const float* x, float* out,
                         std::uint32_t rows, std::string* error) const {
-  if (rows <= kDecodeRows)
+  if (l.expert_window || rows <= kDecodeRows)
     return Moe(l, x, out, rows, error);
   const auto& c = config();
   const Scratch base = s_;
@@ -1466,7 +1466,8 @@ bool Executor::ForwardBatchImpl(std::span<const BatchItem> items, bool wide,
       // RopePosition the physical position, as a null one does. Every
       // session of a vision-capable model holds one (PrepareRope), so
       // requiring null kept the batched launches off.
-      batch_attention = (attention.rope == nullptr ||
+      batch_attention = !attention.spill &&
+                        (attention.rope == nullptr ||
                          session.vision_input_.layout().images.empty()) &&
                         attention.index_k != nullptr &&
                         attention.block_k != nullptr;

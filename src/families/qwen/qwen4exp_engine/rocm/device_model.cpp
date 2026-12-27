@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "src/families/qwen/qwen4exp_engine/distributed/tp_partition.hpp"
+#include "src/families/qwen/qwen4exp_engine/rocm/expert_window.hpp"
 #include "src/families/qwen/qwen4exp_engine/rocm/kernels.hpp"
 #include "src/families/qwen/qwen4exp_engine/weight_source.hpp"
 #include "src/families/qwen/qwen4exp_mmq/qwen4exp_mmq.h"
@@ -70,6 +71,9 @@ struct Uploader {
   std::size_t& max_half_cols;
   std::size_t& max_q8_cols;
   std::string* error;
+  unsigned expert_limit{0};
+  unsigned expert_index{0};
+  std::shared_ptr<ExpertWindow> window{};
   bool ok{true};
   std::uint32_t shard_base{0};
   std::uint64_t requested{0};
@@ -1382,6 +1386,61 @@ struct Uploader {
       d.ffn_gate_exps = ExpertRows(l.ffn_gate_exps);
       d.ffn_up_exps = ExpertRows(l.ffn_up_exps);
       d.ffn_down_exps = ExpertColumns(l.ffn_down_exps);
+    } else if (expert_index < expert_limit && !l.ffn_gate_exps.empty()) {
+      ++expert_index;
+      const TensorRef* refs[] = {&l.ffn_gate_exps, &l.ffn_up_exps,
+                                 &l.ffn_down_exps};
+      if (!window)
+        window = std::make_shared<ExpertWindow>();
+      auto& win = *window;
+      if (expert_index == 1 && !Measuring()) {
+        if (shards.empty() || shards.front().source_path.empty()) {
+          Fail("Expert offload requires a file-backed GGUF");
+          return d;
+        }
+        win.file.open(shards.front().source_path, std::ios::binary);
+        if (!win.file) {
+          Fail("Cannot open expert GGUF");
+          return d;
+        }
+        win.buffer.resize(8u << 20);
+        win.tags.assign(l.ffn_gate_exps.experts, 1);
+      }
+      for (unsigned j = 0; j < 3; ++j) {
+        const auto& t = *refs[j];
+        if (t.empty() || t.type != core::GgmlType::kQ6_K || t.experts <= 1 ||
+            t.experts != l.ffn_gate_exps.experts || t.shard != 0 ||
+            t.format_state) {
+          Fail("Expert offload requires single-file Q6_K routed experts");
+          return d;
+        }
+        if (expert_index == 1) {
+          win.tensors[j] = Projection(t);
+          win.strides[j] = t.SizeBytes() / t.experts;
+        }
+        if (!Measuring() &&
+            (win.tags.size() != t.experts || win.tensors[j].cols != t.cols ||
+             win.tensors[j].rows != t.rows)) {
+          Fail("Inconsistent expert shapes");
+          return d;
+        }
+        if (std::getenv("GUFO_DYNAMIC_EXPERTS")) {
+          if (expert_limit != 9 ||
+              t.SizeBytes() != l.ffn_gate_exps.SizeBytes() ||
+              t.experts != 256) {
+            Fail("Dynamic experts require uniform Q6_K IronClad matrices");
+            return d;
+          }
+          win.limit = expert_limit;
+          win.slots[expert_index].offset[j] = t.file_offset;
+        }
+        d.expert_offsets[j] = t.file_offset;
+      }
+      d.expert_window = window;
+      d.expert_layer = expert_index;
+      d.ffn_gate_exps = win.tensors[0];
+      d.ffn_up_exps = win.tensors[1];
+      d.ffn_down_exps = win.tensors[2];
     } else {
       d.ffn_gate_exps = Projection(l.ffn_gate_exps);
       d.ffn_up_exps = Projection(l.ffn_up_exps);
@@ -1422,6 +1481,15 @@ struct Uploader {
       u.output_q6k = Copy(w.output);
     }
     u.hc_head = Mixer(w.hc_head);
+    if (const auto* raw = std::getenv("GUFO_EXPERT_LAYERS")) {
+      expert_limit = std::atoi(raw);
+      if (std::string_view(raw) != "0" &&
+          (Splitting() || expert_limit < 2 || expert_limit > 16 ||
+           expert_limit > w.layers.size())) {
+        Fail("Invalid expert offload layer count or partition");
+        return u;
+      }
+    }
     u.layers.reserve(w.layers.size());
     for (const auto& l : w.layers) {
       u.layers.push_back(Layer(l, heads, Splitting()));
@@ -1429,6 +1497,17 @@ struct Uploader {
         return u;
       }
     }
+    if (expert_index != expert_limit) {
+      Fail("Not enough routed layers for offload");
+      return u;
+    }
+    if (expert_limit && !Measuring() && window->limit)
+      window->Report(0, 0);
+    else if (expert_limit && !Measuring())
+      std::fprintf(
+          stderr, "[experts] layers=%u freed_bytes=%zu\n", expert_limit,
+          (expert_limit - 1) * window->tags.size() *
+              (window->strides[0] + window->strides[1] + window->strides[2]));
     if (mtp != nullptr) {
       shard_base = trunk_shards;
       u.mtp = Layer(mtp->block, MixerHeads::All(w.config));
