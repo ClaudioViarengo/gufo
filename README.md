@@ -6,6 +6,12 @@ A Windows-focused fork of [Gufo v0.44.0](https://github.com/gufo-org/gufo/tree/v
 
 [Windows installation](#windows-installation) · [Run the engine](#run-the-engine) · [GUI and OpenCode](#gui-and-opencode) · [Optimizations](#optimizations) · [Benchmarks](#coding-benchmarks) · [Troubleshooting](#troubleshooting-and-rollback)
 
+## EVO-X3 RC16 · Experimental long-context results
+
+**25/25 selected RULER cases earned full credit** on IronClad Dual Qwen4 35B A3B Q6_K with a Radeon 8060S. The two longest cases tested UUID lookup at **897,076 input tokens** and four-step variable tracking at **899,959 input tokens**. This sample covers three of the 13 RULER tasks.
+
+The measurements apply to an experimental RC16 build. The EVO 2 downloads below are unchanged. [See the method, limitations and results](docs/internal/models/qwen4-35b-a3b/rc16-ruler.md) · [Per-request data](docs/internal/models/qwen4-35b-a3b/rc16-ruler.csv)
+
 ## Windows installation
 
 ### Prebuilt Windows x64 package
