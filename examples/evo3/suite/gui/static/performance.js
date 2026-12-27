@@ -32,8 +32,24 @@ export function createPerformance({state,values,apply,hybrid,setView}){
  const resources=createResourceGraphs(),activity=createActivity(state,hybrid);
  let data,visible=false,index=0,pending=false,patch,actionError="";
  const buttons=[...el("nav").querySelectorAll('button')],panes=document.querySelectorAll(".pf-pane");
+ // Keep old performance deep links working while exposing the log directly.
+ const logButton=buttons[4],performanceButton=$("nav-performance");
+ logButton.removeAttribute("data-i18n");
+ logButton.className="nav-tab";logButton.id="nav-api";
+ logButton.type="button";logButton.textContent="API";
+ performanceButton.after(logButton);
+ performanceButton.addEventListener("click",()=>{if(index===4)index=0});
+ function navigation(){
+   const log=visible&&index===4;
+   $("performance-view").classList.toggle("show-log",log);
+   for(const [button,on] of [[logButton,log],[performanceButton,visible&&!log]]){
+     button.classList.toggle("active",on);
+     if(on)button.setAttribute("aria-current","page");else button.removeAttribute("aria-current");
+   }
+ }
  function select(i){
    index=i;buttons.forEach((v,k)=>v.setAttribute("aria-pressed",String(k===i)));
+   navigation();
    panes.forEach((v,k)=>v.hidden=k!==i);activity(visible&&i===4);render();
    if(visible){
      const u=new URL(location.href);
@@ -43,6 +59,7 @@ export function createPerformance({state,values,apply,hybrid,setView}){
    }
  }
  buttons.forEach((b,i)=>b.onclick=()=>select(i));
+ logButton.onclick=()=>{index=4;setView("performance")};
  el("config").onclick=()=>{setView("server");$("tuning").open=true;el("size").focus()};
  el("results-link").onclick=()=>{setView("performance");select(1);buttons[1].focus()};
  function render(){
@@ -199,7 +216,7 @@ export function createPerformance({state,values,apply,hybrid,setView}){
    }
  }
  async function refresh(){
-   if((!visible&&!$("tuning").open)||pending||document.hidden)return;
+   if((!visible&&!$("tuning").open)||pending||document.hidden||visible&&index===4)return;
    pending=true;
    try{const next=await api("performance");await resourceHistory(next);data=next;render();put("error","")}
    catch(e){put(visible?"error":"progress",e.message)}finally{pending=false}
@@ -230,7 +247,7 @@ export function createPerformance({state,values,apply,hybrid,setView}){
    if(tab>=0)select(tab);
  }
  return {diagnostics:()=>select(2),benchmarks:()=>select(1),show(on){
-   visible=on;
+   visible=on;navigation();
    if(!visible)activity(false);
    if(on){select(index);refresh()}
    else if(new URLSearchParams(location.search).get("view")==="performance"){

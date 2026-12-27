@@ -7,6 +7,7 @@ from werkzeug.middleware.dispatcher import DispatcherMiddleware
 from waitress import create_server
 import presets
 import adaptive
+import recovery
 import os, subprocess
 from pathlib import Path
 
@@ -381,6 +382,7 @@ def gateway(gui,manager,config,key,refresh):
                 settings=getattr(manager,'budget_settings',{})
                 if signal:adaptive.agent_history(obj,settings,signal)
                 budget=adaptive.apply(obj,settings,signal)
+                call.set_reasoning(obj,field,settings)
                 if budget is not None:
                     last=getattr(manager,'last_budget',None) or {}
                     manager.last_budget=budget
@@ -412,30 +414,26 @@ def gateway(gui,manager,config,key,refresh):
             def chunks():
                 phase='cancelled'
                 try:
-                    while True:
-                        block=upstream.read1(65536)
-                        if not block:
-                            tap.eof()
-                            phase='error' if call.finish=='error' else 'done'
-                            break
-                        try:tap.feed(block)
-                        except Exception:tap.done=True  # Monitoring must not interrupt inference.
-                        if (tap.stream and field=='messages' and call.repeated and not call.tools
-                                and not call.finish and not tap.done and not tap.skip):
-                            # Finish the current SSE frame cleanly; do not generate a retryable error.
-                            call.loop_info=call.repeated
-                            manager.last_loop=dict(call.loop_info,pid=s['pid'],model=canonical)
-                            call.finish='stream_loop'
-                            phase='done'
+                    chat=field=='messages' and call.loop_info is not None
+                    if chat:
+                        blocks=recovery.blocks(upstream,tap.stream)
+                    else:
+                        blocks=iter(lambda:upstream.read1(65536),b'')
+                    for block in blocks:
+                        try:
+                            tap.feed(block)
+                            if chat and not tap.stream:tap.eof()
+                        except Exception:tap.done=True
+                        if (chat and call.repeated and not call.tools and not tap.skip
+                                and call.finish not in ('error','tool_calls')):
                             upstream.close()
-                            close()
-                            complete=block[:len(block)-len(tap.buf)] if tap.buf else block
-                            if complete:yield complete
-                            final=dict(id=call.chunk_id or 'chatcmpl-'+call.id,object='chat.completion.chunk',
-                                created=int(time.time()),model=canonical,
-                                choices=[dict(index=0,delta={},finish_reason='stop')])
-                            yield b'\n\ndata: '+json.dumps(final).encode()+b'\n\ndata: [DONE]\n\n'
-                            break
+                            conn.close()
+                            if tap.stream:
+                                yield from recovery.finish_stream(obj,call,manager,s['pid'],port,headers)
+                            else:
+                                yield from recovery.finish_json(block,obj,call,manager,s['pid'],port,headers)
+                            phase='done'
+                            return
                         if tap.stream and call.prevent_loop():
                             phase='error'
                             upstream.close()
@@ -443,6 +441,9 @@ def gateway(gui,manager,config,key,refresh):
                             yield b'data: {"error":{"message":"Repetitive write stopped. Use smaller edits.","code":"write_loop","type":"server_error"}}\n\n'
                             break
                         yield block
+                    else:
+                        tap.eof()
+                        phase='error' if call.finish=='error' else 'done'
                 except Exception:
                     phase='error'
                     raise

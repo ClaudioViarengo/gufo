@@ -520,7 +520,7 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
                       "settings": values}
             with status_lock:
                 state = manager.start(command, values["port"], values["served_model_name"], host=values["host"])
-                manager.budget_settings = {k: values[k] for k in ("reasoning_budget", "adaptive_reasoning", "think", "model_family", "preserve_thinking")}
+                manager.budget_settings = {k: values[k] for k in ("reasoning_budget", "reasoning_effort", "adaptive_reasoning", "think", "model_family", "preserve_thinking")}
                 manager.last_budget = None
                 launch["saved_context"] = resolved_settings(document, preset["id"])["context"]
                 running = launch

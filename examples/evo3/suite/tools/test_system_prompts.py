@@ -57,6 +57,7 @@ class Templates(unittest.TestCase):
                 stream=conn.return_value.getresponse.return_value
                 stream.status=200
                 stream.getheader.return_value='application/json'
+                manager.budget_settings=dict(think='on',model_family='qwen4_35b_a3b',reasoning_effort='xhigh',reasoning_budget=8192)
                 def forward(name,route='chat/completions'):
                     manager.snapshot.return_value=dict(pid=123,state='ready',model_name='alpha' if name=='alpha' else key,base_url='http://127.0.0.1:12345')
                     stream.read1.side_effect=[b'{}',b'']
@@ -88,6 +89,8 @@ class Templates(unittest.TestCase):
                 self.assertIn('GUFO anti-loop',sent['messages'][0]['content'])
                 self.assertEqual(sent['tool_choice'],'none')
                 self.assertEqual(sent['max_tokens'],1536)
+                row=cl.get('/api/performance/activity',headers=local).json['rows'][0]
+                self.assertEqual(row['reasoning'],dict(requested='template',effective='xhigh',budget=512,used=None))
                 self.assertLessEqual(sent['reasoning_budget_tokens'],512)
                 self.assertNotIn('parallel_tool_calls',sent)
                 self.assertEqual(cl.get('/api/performance/activity',headers=local).json['rows'][0]['loop_info']['state'],'stop')
@@ -108,7 +111,8 @@ class Templates(unittest.TestCase):
                 for channel in ('content','reasoning_content'):
                     phrase=' '.join('token'+str(i) for i in range(16))+' '
                     frame=b'data: '+json.dumps(dict(id='chatcmpl-demo',choices=[dict(index=0,delta={channel:phrase})])).encode()+b'\n\n'
-                    stream.read1.side_effect=[frame[:15],frame[15:],frame,frame,frame+b'data: {"id":',frame,b'']
+                    success=b'data: {"choices":[{"index":0,"delta":{"content":"Recovered answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+                    stream.read1.side_effect=[frame[:15],frame[15:],frame,frame,frame+b'data: {"id":',success]
                     result=api.test_client().post('/chat/completions',json=dict(model=key,messages=[dict(role='user',content='test')],stream=True),headers=auth)
                     raw=result.data
                     self.assertEqual(result.status_code,200)
@@ -116,7 +120,10 @@ class Templates(unittest.TestCase):
                     frames=[json.loads(line[6:]) for line in raw.splitlines() if line.startswith(b'data: {')]
                     self.assertEqual(frames[-1]['choices'][0]['finish_reason'],'stop')
                     self.assertEqual(len(frames),5)
-                    self.assertEqual(manager.last_loop['state'],'text' if channel=='content' else 'reasoning')
+                    self.assertEqual(manager.last_loop['state'],'resumed')
+                    self.assertEqual(manager.last_loop['attempt'],1)
+                    self.assertEqual(frames[-2]['choices'][0]['delta']['content'].strip(),'Recovered answer')
+                    self.assertEqual(manager.last_loop['channel'],'text' if channel=='content' else 'reasoning')
                     if channel=='reasoning_content':
                         self.assertNotIn('token0',cl.get('/api/performance/activity',headers=local).text)
                 stream.getheader.return_value='application/json'

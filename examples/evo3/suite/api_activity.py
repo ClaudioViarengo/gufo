@@ -13,27 +13,89 @@ MAX_FRAME=1024*1024
 MAX_JSON=4*MAX_FRAME
 THINK=re.compile(r'<(/?)(think|reasoning|analysis)>',re.I)
 
+_EFFORTS=('minimal','low','medium','high','xhigh','max')
+# Mirrors the bundled native chat templates. Do not guess for unknown families.
+_LEVELS={
+    'qwen4_35b_a3b':('high',('low','low','high','high','xhigh','xhigh')),
+    'qwen38_27b':('xhigh',('low','low','medium','xhigh','xhigh','xhigh')),
+    'qwen38_flash_next':('xhigh',('low','low','medium','xhigh','xhigh','xhigh')),
+    'inkling_2_mini':('high',('minimal','low','medium','high','xhigh','xhigh')),
+    'nemochonk_nano':('high',('low','low','high','high','max','max')),
+    'deepseek_v4_flash':('high',('low','low','high','high','high','max')),
+}
+
+def reasoning_info(body,field,settings):
+    """Snapshot the final gateway request, before sending it. Never retain prompts."""
+    def options(key):
+        value=body.get(key)
+        return value if isinstance(value,dict) else {}
+    kwargs=options('chat_template_kwargs') if field=='messages' else {}
+    if field=='input':
+        effort=options('reasoning').get('effort')
+        switch=None
+    else:
+        effort=body.get('reasoning_effort')
+        if effort is None:effort=kwargs.get('reasoning_effort')
+        switch=options('thinking').get('type')
+    mode=kwargs.get('thinking_mode')
+    disabled=(effort in ('none','off') or switch=='disabled' or kwargs.get('enable_thinking') is False
+              or mode in ('off','none','chat'))
+    enabled=(effort in _EFFORTS or switch=='enabled' or kwargs.get('enable_thinking') is True
+             or mode in ('on','thinking'))
+    requested='off' if disabled else ('template' if effort is None else effort if effort in _EFFORTS else None)
+    family=settings.get('model_family')
+    level=settings.get('reasoning_effort','auto') if effort is None else effort
+    budget=body.get('reasoning_budget_tokens')
+    if budget is None:budget=body.get('thinking_budget_tokens')
+    if budget is None or budget==-1:budget=settings.get('reasoning_budget')
+    if type(budget) is not int or budget< -1:budget=None
+    effective=None
+    if disabled or family=='qwen3moe_42b' or (not enabled and settings.get('think')=='off'):
+        effective='off'
+        budget=0
+    elif family in _LEVELS:
+        default,levels=_LEVELS[family]
+        if level=='auto':level=default
+        if level in _EFFORTS:effective=levels[_EFFORTS.index(level)]
+    return dict(requested=requested,effective=effective,budget=budget,used=None)
+
+
+# Exclude protected-media key extraction and bypass requests from automatic continuation.
+EXCLUDED = re.compile(r'(?i)\b(?:drm|cdm|widevine|playready|fairplay|mediakeysession|keycontainer|keystatuses|decryption[ _-]?key)\b')
+
+
 class StreamCycle:
     """Bounded word fingerprints, with no text retained between requests."""
     def __init__(self):
         self.words=deque(maxlen=1024)
         self.count=0
+        self.excluded=False
         self.partial=''
     def feed(self,text):
         if not isinstance(text,str) or not text:return
         text=self.partial+text
+        if EXCLUDED.search(text):self.excluded=True
         parts=text.split()
         self.partial=parts.pop()[-128:] if parts and not text[-1].isspace() else ''
         for part in parts:
-            self.words.append(hash(part))
+            self.words.append(hash(part.casefold().strip(".,;:!?")))
             size=len(self.words)
             self.count+=1
             if size<48 or self.count%4:continue
             w=list(self.words)
             for n in range(12,min(256,size//4)+1):
-                if w[-1]!=w[-1-n] or w[-2]!=w[-2-n]:continue
-                if w[-4*n:]==w[-n:]*4:
-                    return n
+                # Four equal-length blocks. Tolerate occasional substitutions,
+                # never compare or normalize outputs of different tool calls here.
+                if all(w[-k]!=w[-k-n] for k in (1,2,3)):continue
+                allowed=n//12
+                def near(offset):
+                    changes=0
+                    for j in range(1,n+1):
+                        if w[-j]!=w[-j-offset]:
+                            changes+=1
+                            if changes>allowed:return False
+                    return True
+                if near(n) and near(2*n) and near(3*n):return n
 
 
 class Call:
@@ -58,6 +120,7 @@ class Call:
         self.blocked=False
         self.output=''
         self.truncated=False
+        self.reasoning=None
         self.tokens=None
         self.prompt=None
         self.ttft=None
@@ -131,8 +194,18 @@ class Call:
                 return True
             return False
 
+    def set_reasoning(self,body,field,settings):
+        with self.lock:
+            self.reasoning=reasoning_info(body,field,settings)
+
     def usage(self,u):
         if not isinstance(u,dict):return
+        for key in ('completion_tokens_details','output_tokens_details'):
+            details=u.get(key)
+            count=details.get('reasoning_tokens') if isinstance(details,dict) else None
+            if type(count) is int and count>=0 and self.reasoning is not None:
+                self.reasoning['used']=count
+                break
         for key,alt,field in [('completion_tokens','output_tokens','tokens'),('prompt_tokens','input_tokens','prompt')]:
             n=u.get(key,u.get(alt))
             if isinstance(n,int) and n>=0:setattr(self,field,n)
@@ -187,6 +260,7 @@ class Call:
             return dict(id=self.id,route=self.route,method=self.method,model=self.model,
                         at=round(self.started*1000),ms=round(((self.end or time.monotonic())-self.start)*1000),
                         phase=self.phase,status=self.status,tools=self.tools.copy(),has_text=bool(self.output),
+                        reasoning=self.reasoning.copy() if self.reasoning is not None else None,
                         loop_info=self.loop_info,tokens=self.tokens,prompt=self.prompt,first_ms=self.ttft,finish=self.finish)
 
 class Tap:
