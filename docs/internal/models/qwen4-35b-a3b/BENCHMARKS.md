@@ -381,3 +381,24 @@ Decode is unchanged by this path (it only runs for prompt passes wider than
 eight rows). Single runs; the 512K and 1M gains are well above the run-to-run
 spread seen on main (128K 2,975–3,100).
 
+## Windows RC16 qualification, December 27, 2026
+
+Windows x64, Ryzen AI Max+ 395 (gfx1151), IronClad Dual Q6_K with DFlash2,
+one session, greedy, seed 10. Median of three fresh 4103-token prompts with
+Prefill + Vision fell from 2247.1 to 2147.1 ms for prefill (RC15 to RC16). The xhigh follow-up
+with an omitted prior reasoning field took 2045.9 to 462.0 ms to first visible text
+with opt-in same-session replay (128-token reasoning budget). This measures
+avoided work. It does not measure faster arithmetic.
+
+With GPU text prefill, a live growing history and an 80-token counting task,
+the final 599920-token request processed 19748 new tokens. Client decode
+was 104.22 to 101.22 tokens/s. The resident thresholds differed
+(524288 and 516096). The two series crossed into four shared layers at
+different depths. Do not compare the 560k measurements as equivalent layouts.
+Single observations at depth do not qualify a throughput improvement.
+
+The RC15 control with its resident allowance capped at 516096 rows matched
+the RC16 layer counts throughout. At 600000 positions including generation
+it reached 101.72 client tokens/s vs 101.22 on RC16. At 410093 and 560094
+the RC16 continuations were slower (164.88 vs 184.76 and 128.08 vs 136.73).
+Do not claim a regression-free release. All long runs stayed above 30 tokens/s.

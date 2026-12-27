@@ -1,10 +1,40 @@
 # Gufo Suite EVO-X3 Hybrid
 
-**3.0.0-rc.15 · Windows x64 · Server and OpenCode Client**
+**3.0.0-rc.16 · Windows x64 · Server and OpenCode Client**
 
 Run local language models on a Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) PC and work from a second Windows PC running OpenCode Desktop v2. The server handles generation, image input for compatible models and EmbeddingGemma 2 on the NPU. The client watches authorized project folders, keeps the SQLite FTS5 / FAISS index locally and searches it using the server’s embeddings.
 
-[Server Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.15/Gufo-Suite-3.0.0-rc.15-Windows-x64.zip) · [Client Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.15/Gufo-Suite-3.0.0-rc.15-Client-x64.zip) · [Sorgenti e SHA-256](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.15)
+[Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.16/Gufo-Suite-3.0.0-rc.16-Windows-x64.zip) · [Client x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.16/Gufo-Suite-3.0.0-rc.16-Client-x64.zip) · [Source](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.16/Gufo-Suite-3.0.0-rc.16-Source.zip) · [SHA256SUMS.txt](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.16/SHA256SUMS.txt)
+
+## Gufo Suite EVO-X3 Hybrid 3.0.0 RC16
+
+Prerelease per Windows x64, non firmata. Il pacchetto server comprende anche il client. I pesi dei modelli sono esclusi.
+
+### Contesto lungo
+
+Su Qwen4 35B A3B compatibile, attiva **Dynamic MoE weight offloading**, usa una sessione, KV FP16 e imposta **Context window** fino a **1.000.000**. I pesi degli esperti vengono letti a blocchi dal GGUF. Il motore può coinvolgere fino a 17 livelli sopra 600.000 token. La soglia iniziale dipende dalla memoria disponibile e ha un tetto di 516.096 posizioni. Con poca memoria l’avvio può essere rifiutato.
+
+Il profilo sperimentale di IronClad Dual Q6_K ha completato richieste LongBench fino a 999.841 token in ingresso. La capacità non garantisce una velocità minima. In una prova separata di generazione numerica la velocità è scesa da 31,04 token/s a 925k a 27,67 token/s a 950k. A 1M non è garantita la stessa qualità delle risposte brevi.
+
+### Livelli del modello
+
+La GUI, OpenCode e il Banco prove mostrano i livelli distinti del modello. Auto indica il valore predefinito. In Qwen4 35B i livelli sono Low, High e XHigh. I preset precedenti con Minimal, Medium e Max mantengono lo stesso comportamento e vengono interpretati rispettivamente come Low, High e XHigh. Qwen3.8 usa Low, Medium e XHigh. Inkling 2 Mini usa Minimal, Low, Medium, High e XHigh. Il modello Qwen3 Coder 42B non offre ragionamento configurabile.
+
+### Ragionamento e OpenCode
+
+- Con un budget positivo, Qwen4 evita di chiudere il ragionamento al primo token. Anteprima e generazione usano la stessa selezione. Il modello può comunque ragionare poco o sbagliare.
+- **Keep reasoning in history → On** permette al gateway di recuperare parti omesse dal client nella stessa conversazione. Le voci restano in RAM per un periodo limitato e possono aumentare l’uso del contesto. Off e Auto non abilitano questo recupero.
+- I grafi HIP vengono invalidati al cambio della disposizione in memoria. I blocchi lunghi riusano i conteggi della GPU e il prefill ibrido riduce le copie degli input FP32.
+
+### Lettura guidata facoltativa
+
+Per i quesiti a scelta multipla con testo lungo, invia in `/v1/chat/completions` il campo facoltativo `gufo_focus_question` con la domanda già presente nell’ultimo messaggio utente di solo testo. Il gateway la ripete prima del documento, chiede di controllare le alternative e mantiene il testo completo. Se ometti il campo il comportamento della chat non cambia. Per riprodurre le prove difficili imposta `reasoning_effort` su `xhigh` e `reasoning_budget_tokens` su 4096.
+
+### Verifiche
+
+La prova iniziale LongBench v2 è stata interrotta dopo 23 risposte, 6 corrette. Nelle prove graduali con ragionamento attivo il gruppo facile ha ottenuto 3/3. Sul gruppo difficile la domanda ripetuta prima del testo ha portato il risultato da 1/3 a 2/3. La conferma su tre nuovi documenti più lunghi ha ottenuto 2/3. La successiva verifica su tre testi ancora più lunghi ha ottenuto 1/3. Un nuovo tentativo con JSON vincolato ha recuperato la risposta fuori formato senza cambiare il punteggio iniziale. Questi piccoli campioni non costituiscono un punteggio ufficiale. [Metodo e limiti](https://github.com/ClaudioViarengo/gufo/blob/v3.0.0-rc.16/docs/internal/models/qwen4-35b-a3b/rc16-longbench.md) · [Prove RULER precedenti](https://github.com/ClaudioViarengo/gufo/blob/746e51c5c55c649e6472d67d109d7a3dc0c7bca1/docs/internal/models/qwen4-35b-a3b/rc16-ruler.md)
+
+Il gateway mantiene in memoria fino a otto conversazioni, 32 risposte e 65.536 caratteri di ragionamento per conversazione. Le voci scadono dopo 15 minuti di inattività e vengono rimosse al successivo accesso alla cache o alla chiusura del gateway. Il recupero non scrive file e non modifica la cronologia di OpenCode. In caso di modifica, cambio modello o cronologia non corrispondente, il motore può dover rielaborare il prompt.
 
 ## RC15 · Controlli per template e memoria
 
@@ -42,7 +72,7 @@ Il trasferimento riguarda i componenti del catalogo verificati con SHA-256 e usa
 
 ## Funzioni incluse
 
-Estrai **tutto** lo ZIP prima di avviare `Install.cmd`, che si trova nella cartella principale. Lo ZIP Windows offre le modalità Server e Client. Sul secondo PC basta lo ZIP Client. Verifica gli archivi con [SHA256SUMS.txt](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.15/SHA256SUMS.txt).
+Estrai **tutto** lo ZIP prima di avviare `Install.cmd`, che si trova nella cartella principale. Lo ZIP Windows offre le modalità Server e Client. Sul secondo PC basta lo ZIP Client. Verifica gli archivi con `SHA256SUMS.txt`.
 
 | Funzione | Come usarla |
 | --- | --- |

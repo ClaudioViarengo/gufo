@@ -689,7 +689,7 @@ public:
     if (logits.empty()) {
       throw std::runtime_error(Named(*model_, "token selection has no logits"));
     }
-    const auto token = static_cast<std::int32_t>(sampler.Sample(logits));
+    const auto token = qfn.session().SampleNext(sampler);
     const bool stop = EndsTurn(qfn, *model_, token);
     return {.stop = stop,
             .token = static_cast<TextRunnerToken>(token),

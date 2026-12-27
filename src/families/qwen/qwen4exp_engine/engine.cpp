@@ -37,7 +37,7 @@ namespace {
 constexpr std::size_t kVisualRowsReserved = 32768;
 bool ManagedVisionBudget() {
   const auto* dir = std::getenv("GUFO_KV_OFFLOAD_DIR");
-  const auto* q8=std::getenv("GUFO_KV_Q8");
+  const auto* q8 = std::getenv("GUFO_KV_Q8");
   return std::getenv("GUFO_EXPERT_LAYERS") || (dir && *dir) ||
          (q8 && *q8 == '1');
 }
@@ -588,8 +588,8 @@ std::size_t Model::ResidentBytes() const noexcept {
   return device_->resident_bytes() + (vision_ ? vision_->ResidentBytes() : 0);
 }
 
-std::size_t Model::SessionBytes(core::SessionMode mode,
-                                std::uint32_t context, bool plan) const {
+std::size_t Model::SessionBytes(core::SessionMode mode, std::uint32_t context,
+                                bool plan) const {
   // Image embeddings are lazy. Charge every position descriptor, but
   // reserve embeddings for visual rows, not a whole window of text.
   const std::size_t image_rows =
@@ -602,9 +602,14 @@ std::size_t Model::SessionBytes(core::SessionMode mode,
               : 0;
   // Rollback rows for the longest verification: drafts in a speculative
   // session, grammar forced tokens in an autoregressive one.
-  const auto extra=vision+(mode==core::SessionMode::kSpeculative && dflash_ ? dflash_->StateBytes() : 0);
-  if (plan) executor_->PlanKv(mode,context,extra);
-  return executor_->SessionBytes(mode, context, executor_->max_verify() - 1)+extra;
+  const auto extra =
+      vision + (mode == core::SessionMode::kSpeculative && dflash_
+                    ? dflash_->StateBytes()
+                    : 0);
+  if (plan)
+    executor_->PlanKv(mode, context, extra);
+  return executor_->SessionBytes(mode, context, executor_->max_verify() - 1) +
+         extra;
 }
 
 std::size_t Model::DemandMappedBytes(core::SessionMode mode,
@@ -2089,6 +2094,42 @@ void Session::D2ProposeBatch(std::span<const DecodeRequest> requests,
   }
 }
 
+std::int32_t Session::SampleNext(sampling::SamplerState& sampler) const {
+  // Qwen4 starts a thinking request directly after its reasoning opener.
+  // A positive budget is a ceiling. Prevent an empty block on this first
+  // draw only, before a speculative draft can accept the closing marker.
+  // The model row and its stored probabilities remain unchanged.
+  std::span<const float> anchor_row = logits_;
+  std::vector<float> opening;
+  const auto& budget = sampler.config().reasoning_budget;
+  if (budget && budget->tokens > 0 && !budget->opener &&
+      budget->prompt.empty() && budget->forced.size() == 1 &&
+      ContextSize() - tokens_.size() >= 3 && !tokens_.empty() &&
+      !sampler.ForcedToken() &&
+      model_->tokenizer().IsSpecialToken(tokens_.back()) &&
+      model_->tokenizer().FindSpecialToken("<think>") ==
+          static_cast<tokenization::TokenId>(tokens_.back())) {
+    opening.assign(logits_.begin(), logits_.end());
+    constexpr float excluded = -std::numeric_limits<float>::infinity();
+    const auto block = [&](std::size_t id) {
+      if (id < opening.size())
+        opening[id] = excluded;
+    };
+    for (auto id : budget->ends)
+      block(id);
+    for (const auto& entry : model_->tokenizer().SpecialTokens())
+      block(entry.second);
+    if (budget->blank) {
+      const auto count = std::min(opening.size(), budget->blank->size());
+      for (std::size_t i = 0; i < count; ++i)
+        if ((*budget->blank)[i])
+          block(i);
+    }
+    anchor_row = opening;
+  }
+  return static_cast<std::int32_t>(sampler.Sample(anchor_row));
+}
+
 bool Session::PrepareDecode(const DecodeRequest& request,
                             PendingDecode* pending, std::string* error_msg,
                             bool defer_head,
@@ -2157,7 +2198,7 @@ bool Session::PrepareDecode(const DecodeRequest& request,
     result->stop = true;
     return true;
   }
-  const auto anchor = static_cast<std::int32_t>(sampler.Sample(logits_));
+  const auto anchor = SampleNext(sampler);
   auto anchor_logprobs =
       sampling::CollectLogprobs(logits_, anchor, sampler.config().logprobs);
   if (is_stop(anchor)) {

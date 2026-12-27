@@ -240,3 +240,13 @@ but matched-token decode differs from prefill by mean KL 0.10 on Q8 and
 0.12 on Q4, so a history whose replies were decoded drifts from its cold
 replay on every qwen4exp quant. With `No explanation.` added, the case keeps
 `RED` by 3.2 nats warm and cold.
+
+## Windows RC16 qualification, December 27, 2026
+
+The visible-text SHA-256 prefixes matched for 76 paired requests
+(including warm-ups) on the same local IronClad Q6_K and DFlash2 files.
+The 25 growing-history and reset checks matched the expected reference
+74821 and counting sequence on both binaries. The low-capacity test forced
+the transition from resident weights to three shared layers and back. The
+first transition destroyed six captured graphs. Capture resumed on return.
+These are functional checks, not a general numerical or coding evaluation.

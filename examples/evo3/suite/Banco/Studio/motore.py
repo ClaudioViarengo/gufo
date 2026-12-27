@@ -348,6 +348,7 @@ class Studio:
                         raise ValueError('Seleziona solo prove da iniziare, senza continuazioni.')
                     level=a.get('level') or j['level']
                     m=self.model(j['model'])
+                    level=m.get('aliases',{}).get(level,level)
                     if level not in m['levels']:
                         level='medium' if level=='high' and 'medium' in m['levels'] else 'auto'
                     pending.append((j,level,effort(m,level)))

@@ -208,3 +208,105 @@ def apply(body,settings,signal=None,controls=None):
     return dict(base=base,limit=limit,tier=tier,adaptive=bool(enabled),job=marker if job else None,
         kind=signal[1] if signal else 'client',
         probes=counts[0],repeats=counts[1],turns=counts[2],ts=int(time.time()))
+
+
+# Only explicitly enabled OpenCode chats. Keep no copy of the input text.
+class Continuations:
+    def __init__(self):
+        import threading
+        self.lock=threading.Lock()
+        self.entries=collections.OrderedDict()
+        self.generation=0
+
+    def clear(self):
+        with self.lock:
+            self.generation+=1
+            self.entries.clear()
+
+    @staticmethod
+    def digest(value):
+        return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True,
+                                        separators=(',',':')).encode()).digest()
+
+    def begin(self,key,body):
+        options=body.get('chat_template_kwargs',{})
+        msgs=body.get('messages')
+        if (not isinstance(options,dict) or options.get('preserve_thinking',True) is not True
+                or not isinstance(msgs,list) or not msgs or body.get('n',1)!=1
+                or body.get('reasoning_effort') in ('off','none')
+                or options.get('enable_thinking') is False):
+            return None
+        with self.lock:
+            now=time.monotonic()
+            for k,(deadline,_) in list(self.entries.items()):
+                if deadline<=now:del self.entries[k]
+            generation=self.generation
+            saved=self.entries.get(key,(0,()))[1]
+        # Check each complete prior turn, including user and tool messages.
+        # An edit, a different tool schema or an explicit field wins.
+        history=[]
+        prefix=self.digest([body.get('model'),body.get('tools'),options])
+        by_index={entry[0]:entry for entry in saved}
+        for i,msg in enumerate(msgs):
+            if not isinstance(msg,dict):return None
+            if i in by_index and msg.get('role')=='assistant':
+                entry=by_index[i]
+                if (prefix==entry[1] and self.digest(msg)==entry[2]
+                        and 'reasoning_content' not in msg and 'reasoning' not in msg):
+                    msg['reasoning_content']=entry[3]
+                    history.append(entry)
+            prefix=hashlib.sha256(prefix+self.digest(msg)).digest()
+        return _Answer(key,history,len(msgs),prefix,generation)
+
+    def commit(self,answer):
+        if not answer.valid or not answer.completed or not answer.reasoning:return
+        msg=dict(role='assistant',content=answer.text)
+        if answer.tools:
+            msg['tool_calls']=[answer.tools[i] for i in sorted(answer.tools)]
+            if not answer.text:msg['content']=None
+        history=answer.history+[(answer.index,answer.prefix,self.digest(msg),answer.reasoning)]
+        # Never retain a partial chain that cannot reproduce its own prefix.
+        if len(history)>32 or sum(len(entry[3]) for entry in history)>65536:history=[]
+        with self.lock:
+            if self.generation!=answer.generation:return
+            self.entries[answer.key]=(time.monotonic()+900,history)
+            self.entries.move_to_end(answer.key)
+            while len(self.entries)>8:self.entries.popitem(last=False)
+
+
+class _Answer:
+    def __init__(self,key,history,index,prefix,generation):
+        self.generation=generation
+        self.key,self.history,self.index,self.prefix=key,history,index,prefix
+        self.text=self.reasoning=''
+        self.tools={}
+        self.valid=True
+        self.completed=False
+        self.size=0
+
+    def observe(self,data):
+        if not self.valid:return
+        try:
+            if data.get('error'):self.valid=False
+            for choice in data.get('choices') or ():
+                if choice.get('index',0)!=0:
+                    self.valid=False
+                    return
+                part=choice.get('delta') or choice.get('message') or {}
+                self.size+=len(part.get('content') or '')+len(part.get('reasoning_content') or part.get('reasoning') or '')
+                if part.get('tool_calls'):self.size+=len(json.dumps(part['tool_calls']))
+                if self.size>262144:
+                    self.valid=False
+                    return
+                self.text+=part.get('content') or ''
+                self.reasoning+=part.get('reasoning_content') or part.get('reasoning') or ''
+                for i,t in enumerate(part.get('tool_calls') or ()):
+                    dest=self.tools.setdefault(t.get('index',i),dict(type='function',id='',
+                                                function=dict(name='',arguments='')))
+                    dest['id']+=t.get('id') or ''
+                    for k in ('name','arguments'):
+                        dest['function'][k]+=(t.get('function') or {}).get(k) or ''
+                if choice.get('finish_reason'):
+                    self.completed=choice['finish_reason'] in ('stop','tool_calls')
+        except (ValueError,TypeError,AttributeError,RecursionError):
+            self.valid=False

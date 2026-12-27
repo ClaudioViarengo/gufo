@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <gufo/ext/experimental/hybrid.hpp>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
@@ -22,6 +23,12 @@ struct Projection::State {
   int n = 0, k = 0, type = 0;
   unsigned long long calls = 0, total_rows = 0;
   double elapsed = 0, busy = 0;
+  // Synchronous dispatch under the projection lock. Cap retained buffers
+  // so an unusually large prompt cannot permanently consume the KV reserve.
+  std::vector<std::uint16_t> bf16;
+  std::vector<float> result;
+  std::unique_ptr<float[]> fp32;
+  std::size_t capacity = 0;
   std::chrono::steady_clock::time_point start;
 };
 
@@ -106,10 +113,58 @@ bool Projection::Run(const char* stage, hipStream_t stream, const void* weight,
       candidate->type = type;
       state = std::move(candidate);
     }
-    auto x = Read(stream, input, static_cast<Type>(input_type), rows, k,
-                  input_stride);
-    std::vector<float> y(std::size_t(rows) * n);
-    state->gemm.Run(state->id, x.data(), rows, y.data());
+    const auto kind = static_cast<Type>(input_type);
+    const auto elements = std::size_t(rows) * k;
+    const auto outputs = std::size_t(rows) * n;
+    constexpr auto keep = std::size_t{32} << 20;
+    std::vector<float> transient_y;
+    auto& y = outputs * sizeof(float) <= keep ? state->result : transient_y;
+    y.resize(outputs);
+    const bool native = kind == Type::kBF16 || kind == Type::kF32;
+    // IronClad projects 8192 inputs per row. A full narrow block plus
+    // the 128-row tail fits here. Large inputs use a transient buffer.
+    constexpr auto max_rows = 4096u + 128u;
+    std::unique_ptr<float[]> temporary;
+    if (native && (kind == Type::kF32 || elements * 2 <= keep)) {
+      // BfpGemm packs BF16 directly. Avoid expanding the same activation
+      // to FP32 and copying it again on every prefill block.
+      const auto width = RowBytes(kind, k);
+      const auto pitch = input_stride ? RowBytes(kind, input_stride) : width;
+      if (pitch < width)
+        throw std::runtime_error("layout");
+      npu::BfpGemm::Call call{state->id, nullptr, rows, y.data()};
+      void* dst;
+      if (kind == Type::kBF16) {
+        state->bf16.resize(elements);
+        dst = state->bf16.data();
+        call.x16 = state->bf16.data();
+      } else {
+        // The entire buffer is overwritten before packing. No CPU-side
+        // float expansion, zero fill or row copies on the FP32 route.
+        const bool cache = std::string_view(stage) == "prefill" &&
+                           elements <= std::size_t{max_rows} * 8192;
+        auto& buffer = cache ? state->fp32 : temporary;
+        if (!cache || state->capacity < elements) {
+          buffer = std::make_unique_for_overwrite<float[]>(elements);
+          if (cache)
+            state->capacity = elements;
+        }
+        dst = buffer.get();
+        call.x = buffer.get();
+      }
+      const auto status =
+          pitch == width
+              ? hipMemcpyAsync(dst, input, width * rows, hipMemcpyDeviceToHost,
+                               stream)
+              : hipMemcpy2DAsync(dst, width, input, pitch, width, rows,
+                                 hipMemcpyDeviceToHost, stream);
+      if (status != hipSuccess || hipStreamSynchronize(stream) != hipSuccess)
+        throw std::runtime_error("download");
+      state->gemm.Run(call);
+    } else {
+      auto x = Read(stream, input, kind, rows, k, input_stride);
+      state->gemm.Run(state->id, x.data(), rows, y.data());
+    }
     state->busy += state->gemm.TakeBusyMs();
     if (bias) {
       auto b = Read(stream, bias, Type::kF32, 1, n, 0);
@@ -127,15 +182,16 @@ bool Projection::Run(const char* stage, hipStream_t stream, const void* weight,
                           std::chrono::steady_clock::now() - begin)
                           .count();
     state->total_rows += rows;
-    if (++state->calls == 1 || state->calls % 32 == 0)
+    if (++state->calls == 1 || state->calls % 16 == 0)
       std::fprintf(stderr,
                    "[x3] stage=%s device=npu calls=%llu rows=%llu ms=%.3f "
-                   "busy_ms=%.3f interval_ms=%.3f\n",
+                   "busy_ms=%.3f interval_ms=%.3f input=%d width=%d out=%d\n",
                    stage, state->calls, state->total_rows, state->elapsed,
                    state->busy,
                    std::chrono::duration<double, std::milli>(
                        std::chrono::steady_clock::now() - state->start)
-                       .count());
+                       .count(),
+                   input_type, k, n);
     return true;
   } catch (const std::exception& e) {
     disabled = true;

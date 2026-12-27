@@ -37,6 +37,17 @@ class AdapterRequestError(Exception):
         self.status = status
 
 
+def dynamic_expert_environment(context):
+    """Select an arena layout. The backend still checks the available memory."""
+    # The larger layout needs a bounded initial arena even when the OS
+    # reports more free pages. Expert transfers only begin as the KV grows.
+    env = {"GUFO_DYNAMIC_EXPERTS": "1",
+           "GUFO_EXPERT_LAYERS": "17" if context > 600_000 else "9"}
+    if context > 516_096:
+        env["GUFO_EXPERT_GPU_ROWS"] = "516096"
+    return env
+
+
 def parse_metrics(text):
     fields = {
         "llamacpp:prompt_tokens_seconds": "prefill_tps",
@@ -213,6 +224,7 @@ class ProcessManager:
                     "logs": list(self.logs), "command": list(self.command),
                     "expert_stats": dict(getattr(self, "expert_stats", {})),
                     "expert_layers": getattr(self, "loaded_expert_layers", 0),
+                    "expert_limit": getattr(self, "expert_limit", 0),
                     "kv_gpu_rows": getattr(self,"kv_gpu_rows",None),
                     "kv_offload_bytes": self.spill_size(),
                     "kv_tiers": sorted(getattr(self,"kv_tiers",())),
@@ -254,6 +266,7 @@ class ProcessManager:
             self.kv_tiers=set()
             self.expert_stats = {}
             self.loaded_expert_layers = 0
+            self.expert_limit = 0
             self.kv_gpu_rows=None
             self.loaded_speculation = None
             self.x3_dispatch = None
@@ -279,9 +292,15 @@ class ProcessManager:
                 q8=getattr(self,"kv_q8",False)
                 dynamic = getattr(self, "dynamic_experts", False)
                 if dynamic:
-                    # Candidate pool only. The entire model starts resident.
-                    env.update(GUFO_DYNAMIC_EXPERTS="1", GUFO_EXPERT_LAYERS="9")
-                if getattr(self,"kv_context",0) or q8 or dynamic:
+                    # Weight-only mode has no kv_context. Use the actual
+                    # context sent to the model for both launch paths.
+                    requested = int(command[command.index("--context") + 1])
+                    env.update(dynamic_expert_environment(requested))
+                    self.expert_limit = int(env["GUFO_EXPERT_LAYERS"])
+                # The RC16 Qwen4 sampler lives in the same binary as the
+                # managed allocator. Selecting it does not enable offload.
+                if (getattr(self, "qwen4_engine", False) or
+                        getattr(self, "kv_context", 0) or q8 or dynamic):
                     engine=Path(command[0]).resolve()
                     binary=engine.with_name("gufo-x3-kv.exe")
                     if engine.name.lower()!="gufo-x3.exe" or not binary.is_file():

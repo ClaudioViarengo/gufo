@@ -13,16 +13,7 @@ MAX_FRAME=1024*1024
 MAX_JSON=4*MAX_FRAME
 THINK=re.compile(r'<(/?)(think|reasoning|analysis)>',re.I)
 
-_EFFORTS=('minimal','low','medium','high','xhigh','max')
-# Mirrors the bundled native chat templates. Do not guess for unknown families.
-_LEVELS={
-    'qwen4_35b_a3b':('high',('low','low','high','high','xhigh','xhigh')),
-    'qwen38_27b':('xhigh',('low','low','medium','xhigh','xhigh','xhigh')),
-    'qwen38_flash_next':('xhigh',('low','low','medium','xhigh','xhigh','xhigh')),
-    'inkling_2_mini':('high',('minimal','low','medium','high','xhigh','xhigh')),
-    'nemochonk_nano':('high',('low','low','high','high','max','max')),
-    'deepseek_v4_flash':('high',('low','low','high','high','high','max')),
-}
+from gui.models import EFFORT_MAP as _LEVELS, EFFORTS as _EFFORTS
 
 def reasoning_info(body,field,settings):
     """Snapshot the final gateway request, before sending it. Never retain prompts."""
@@ -288,14 +279,18 @@ class Call:
 
 class Tap:
     """Observe bytes without delaying delivery until the end of the stream."""
-    def __init__(self,call,mime):
+    def __init__(self,call,mime,observer=None):
+        self.observer=observer
         self.call=call
         self.stream='text/event-stream' in mime.lower()
         self.buf=bytearray()
         self.skip=False
         self.done=False
     def decode(self,line):
-        try:self.call.parse(json.loads(line))
+        try:
+            data=json.loads(line)
+            self.call.parse(data)
+            if self.observer:self.observer.observe(data)
         except (ValueError,TypeError,AttributeError,RecursionError):pass
     def frame(self,line):
         if not line.startswith(b'data:'):return

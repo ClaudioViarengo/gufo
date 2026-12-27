@@ -1398,8 +1398,8 @@ struct Uploader {
           Fail("Expert offload requires a file-backed GGUF");
           return d;
         }
-        win.file.open(shards.front().source_path, std::ios::binary);
-        if (!win.file) {
+        win.file = platform::OpenReadFile(shards.front().source_path);
+        if (!platform::FileValid(win.file)) {
           Fail("Cannot open expert GGUF");
           return d;
         }
@@ -1425,7 +1425,7 @@ struct Uploader {
           return d;
         }
         if (std::getenv("GUFO_DYNAMIC_EXPERTS")) {
-          if (expert_limit != 9 ||
+          if (!ExpertWindow::DynamicLimit(expert_limit) ||
               t.SizeBytes() != l.ffn_gate_exps.SizeBytes() ||
               t.experts != 256) {
             Fail("Dynamic experts require uniform Q6_K IronClad matrices");
@@ -1483,8 +1483,11 @@ struct Uploader {
     u.hc_head = Mixer(w.hc_head);
     if (const auto* raw = std::getenv("GUFO_EXPERT_LAYERS")) {
       expert_limit = std::atoi(raw);
+      const auto limit = std::getenv("GUFO_DYNAMIC_EXPERTS")
+                             ? ExpertWindow::max_dynamic_layers
+                             : 16u;
       if (std::string_view(raw) != "0" &&
-          (Splitting() || expert_limit < 2 || expert_limit > 16 ||
+          (Splitting() || expert_limit < 2 || expert_limit > limit ||
            expert_limit > w.layers.size())) {
         Fail("Invalid expert offload layer count or partition");
         return u;

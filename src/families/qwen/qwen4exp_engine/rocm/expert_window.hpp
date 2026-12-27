@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
+#include <gufo/ext/platform/mapped_file.hpp>
 #include <vector>
 
 #include "src/families/qwen/qwen4exp_engine/rocm/device_model.hpp"
@@ -13,7 +13,23 @@ namespace gufo::models::qwen4exp::rocm {
 // indices change. A tag covers all three projections and is published only
 // after all copies.
 struct ExpertWindow {
-  std::ifstream file;
+  platform::PlatformFile file = platform::kInvalidFile;
+  ExpertWindow() = default;
+  ExpertWindow(const ExpertWindow&) = delete;
+  ExpertWindow& operator=(const ExpertWindow&) = delete;
+  // A single positioned read normally fills the entire staging page.
+  // Handle short reads and never submit a partially filled buffer to HIP.
+  bool ReadPage(std::uint64_t offset, char* dst, std::size_t left) {
+    while (left) {
+      const auto got = platform::ReadFileAt(file, dst, left, offset);
+      if (!got || got > left)
+        return false;
+      dst += got;
+      left -= got;
+      offset += got;
+    }
+    return true;
+  }
   std::array<DeviceTensor, 3> tensors{};
   std::array<std::size_t, 3> strides{};
   std::vector<unsigned> tags;
@@ -27,7 +43,13 @@ struct ExpertWindow {
   std::size_t arena_bytes = 0, rows = 0;
   static constexpr std::size_t banks = 4;
   std::array<char*, banks> arena{};
-  std::array<Slot, 17> slots{};
+  // The resident layer count excludes the shared staging layer.
+  // Keep the 3 projections of each group balanced over the four banks.
+  static constexpr unsigned max_dynamic_layers = 21;
+  static bool DynamicLimit(unsigned n) {
+    return n >= 9 && n <= max_dynamic_layers && (n - 1) % banks == 0;
+  }
+  std::array<Slot, max_dynamic_layers + 1> slots{};
   unsigned limit = 0, shared = 1;
   std::size_t baseline = 0, allocated_rows = 0;
   std::uint64_t last_report = 0;
@@ -36,15 +58,14 @@ struct ExpertWindow {
     return tags.size() * (strides[0] + strides[1] + strides[2]);
   }
   bool Read(void* dst, std::uint64_t offset, std::size_t left) {
-    file.clear();
-    file.seekg(offset);
     auto* out = static_cast<char*>(dst);
     while (left) {
       auto n = std::min(left, buffer.size());
-      if (!file.read(buffer.data(), n) ||
+      if (!ReadPage(offset, buffer.data(), n) ||
           hipMemcpy(out, buffer.data(), n, hipMemcpyHostToDevice) != hipSuccess)
         return false;
       left -= n;
+      offset += n;
       out += n;
     }
     return true;
@@ -54,10 +75,12 @@ struct ExpertWindow {
     auto& slot = slots[id];
     for (unsigned j = 0; j < 3; ++j) {
       const auto n = tags.size() * strides[j];
-      if (!Read(slot.ptr[j], slot.offset[j], n))
+      if (!Upload(slot.ptr[j], slot.offset[j], n))
         return false;
     }
-    return true;
+    // Only the return from paging owns a DMA ring. The first bind still
+    // uses Read. Publish the layer only after all three projections land.
+    return !copy || hipStreamSynchronize(copy) == hipSuccess;
   }
   void Bind() {
     auto cursors = arena;
@@ -111,7 +134,7 @@ struct ExpertWindow {
   std::array<unsigned, 256> logical{}, heat{};
   std::array<std::uint64_t, 256> touched{};
   std::array<bool, 256> locked{}, speculative{};
-  std::array<std::array<unsigned, 256>, 10> frequency{};
+  std::array<std::array<unsigned, 256>, max_dynamic_layers + 1> frequency{};
   std::array<std::int32_t, 256> mapped{};
   std::uint64_t tick = 0, predictions = 0, useful = 0, transfers = 0;
   unsigned predict_layer = 0;
@@ -127,7 +150,11 @@ struct ExpertWindow {
   unsigned cursor = 0;
   static constexpr std::size_t chunk = 4u << 20;
   bool attempted = false;
-  ~ExpertWindow() { CloseCopies(); }
+  ~ExpertWindow() {
+    CloseCopies();
+    if (platform::FileValid(file))
+      platform::CloseFile(file);
+  }
   void CloseCopies() {
     if (copy)
       (void)hipStreamSynchronize(copy);
@@ -160,15 +187,13 @@ struct ExpertWindow {
   bool Upload(void* dest, std::uint64_t offset, std::size_t bytes) {
     if (!copy)
       return Read(dest, offset, bytes);
-    file.clear();
-    file.seekg(offset);
     auto* out = static_cast<char*>(dest);
     while (bytes) {
       auto& page = pages[cursor++ % pages.size()];
       if (page.busy && hipEventSynchronize(page.done) != hipSuccess)
         return false;
       auto n = std::min(bytes, chunk);
-      if (!file.read(page.data, n) ||
+      if (!ReadPage(offset, page.data, n) ||
           hipMemcpyAsync(out, page.data, n, hipMemcpyHostToDevice, copy) !=
               hipSuccess ||
           hipEventRecord(page.done, copy) != hipSuccess) {
@@ -177,6 +202,7 @@ struct ExpertWindow {
       }
       page.busy = true;
       ++transfers;
+      offset += n;
       out += n;
       bytes -= n;
     }
@@ -254,8 +280,11 @@ struct ExpertWindow {
     }
     predict_layer = 0;
   }
+  std::vector<std::int32_t> routes;
+  std::vector<unsigned char> need;
   bool Load(const DeviceLayer& layer, std::int32_t* ids, std::size_t count,
-            hipStream_t stream, std::string* error, bool allow_remap) {
+            hipStream_t stream, std::string* error, bool allow_remap,
+            const std::uint32_t* histogram = nullptr) {
     auto fail = [&](const char* msg) {
       if (error)
         *error = msg;
@@ -269,21 +298,35 @@ struct ExpertWindow {
         (void)hipGetLastError();
       }
     }
-    std::vector<std::int32_t> routes(count);
-    if (hipMemcpyAsync(routes.data(), ids, count * sizeof(std::int32_t),
-                       hipMemcpyDeviceToHost, stream) != hipSuccess ||
-        hipStreamSynchronize(stream) != hipSuccess ||
-        (copy && hipStreamSynchronize(copy) != hipSuccess))
-      return fail("Expert synchronization failed");
-    std::vector<unsigned char> need(tags.size(), 0);
-    for (auto id : routes) {
-      if (id < 0 || static_cast<std::size_t>(id) >= tags.size())
-        return fail("Invalid expert route");
-      need[id] = 1;
+    // All uploads, including speculative ones, are ordered on copy. The
+    // consumer already waits on ready below. Don't drain unrelated DMA
+    // here while the CPU is planning the next layer.
+    need.assign(tags.size(), 0);
+    if (histogram) {
+      // Wide prefill uses physical slot == expert id. The tiled histogram
+      // ignores invalid routes, so require the exact cardinality as well.
+      std::size_t total = 0;
+      for (std::size_t id = 0; id < tags.size(); ++id) {
+        total += histogram[id];
+        need[id] = histogram[id] != 0;
+      }
+      if (total != count)
+        return fail("Invalid expert histogram");
+    } else {
+      routes.resize(count);
+      if (hipMemcpyAsync(routes.data(), ids, count * sizeof(std::int32_t),
+                         hipMemcpyDeviceToHost, stream) != hipSuccess ||
+          hipStreamSynchronize(stream) != hipSuccess)
+        return fail("Expert synchronization failed");
+      for (auto id : routes) {
+        if (id < 0 || static_cast<std::size_t>(id) >= tags.size())
+          return fail("Invalid expert route");
+        need[id] = 1;
+      }
     }
     const auto layer_id = layer.expert_layer;
     predict_layer = 0;
-    remapped = allow_remap && limit && count <= mapped.size();
+    remapped = !histogram && allow_remap && limit && count <= mapped.size();
     if (remapped) {
       ++tick;
       locked.fill(false);

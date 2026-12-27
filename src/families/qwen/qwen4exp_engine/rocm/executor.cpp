@@ -1085,8 +1085,13 @@ std::unique_ptr<Executor> Executor::Create(const DeviceModel& model,
   // A TP pass queues host work for every exchange (QueuePartial), which a
   // replayed graph would skip, and the two ranks would time their own
   // decode layouts; TP=2 keeps the serial, eager dispatch.
-  if (std::getenv("GUFO_EXPERT_LAYERS") || model.tp_world_size() > 1 ||
-      Kv8Enabled() ||
+  // A dynamic window starts with resident weights. Run() also checks the
+  // live layout before each capture or replay. Static offload stays eager.
+  const auto& first = model.layers().front().expert_window;
+  const bool dynamic_window =
+      first && first->limit && std::getenv("GUFO_DYNAMIC_EXPERTS");
+  if ((std::getenv("GUFO_EXPERT_LAYERS") && !dynamic_window) ||
+      model.tp_world_size() > 1 || Kv8Enabled() ||
       (SpillDirectory() && options.max_context > kResidentKvRows)) {
     e->allow_decode_graphs_ = false;
     e->allow_decode_overlap_ = false;
@@ -1378,7 +1383,7 @@ bool Executor::CalibrateDecodeOverlap(std::string* error_msg) {
   const auto& layers = model_->layers();
   // Only some shared experts overlap (SharedExpertOverlaps).
   if (std::none_of(layers.begin(), layers.end(), [this](const DeviceLayer& l) {
-        return SharedExpertOverlaps(l, 1);
+        return !l.expert_window && SharedExpertOverlaps(l, 1);
       }))
     return true;
   // One decode row through every layer: the weights stream from memory as
@@ -1404,6 +1409,10 @@ bool Executor::CalibrateDecodeOverlap(std::string* error_msg) {
       decode_overlap_ = layout == 1;
       const auto start = std::chrono::steady_clock::now();
       for (const auto& l : layers) {
+        // The dynamic pool is bound later, at session creation. Calibrate
+        // only on layers whose weights are already in their final locations.
+        if (l.expert_window)
+          continue;
         // In decode the HC mixer rewrites each layer's MoE input, which
         // invalidates the converted-input caches. Clear them here too, so
         // every layer converts its input instead of reusing the previous
@@ -1968,6 +1977,15 @@ bool Executor::EnsureKv(Session& session, std::uint32_t trunk_end,
     if (win->rows != target || shared != win->shared) {
       if (!Check(hipDeviceSynchronize(), "weight/KV boundary", error))
         return false;
+      // A graph contains physical KV and expert pointers. Destroy it after
+      // draining the device and before changing even one address.
+      if (!session.graphs_.empty())
+        std::fprintf(stderr, "[experts] invalidated_graphs=%zu\n",
+                     session.graphs_.size());
+      for (const auto& [key, graph] : session.graphs_)
+        (void)hipGraphExecDestroy(graph);
+      session.graphs_.clear();
+      session.warmed_.clear();
       const auto keep =
           std::min<std::size_t>({session.position_, win->rows, target});
       if (!win->Move(count, width, target, keep)) {
@@ -2005,14 +2023,17 @@ bool Executor::EnsureKv(Session& session, std::uint32_t trunk_end,
                               win->tags, [](auto id) { return id == 1; }))) {
           std::fill(win->tags.begin(), win->tags.end(), 0);
           for (unsigned j = 0; j < 3; ++j) {
-            if (!win->Read(win->tensors[j].data,
-                           layers.front().expert_offsets[j],
-                           win->tags.size() * win->strides[j])) {
+            if (!win->Upload(win->tensors[j].data,
+                             layers.front().expert_offsets[j],
+                             win->tags.size() * win->strides[j])) {
               if (error)
                 *error = "Cannot restore resident expert weights";
               return false;
             }
           }
+          if (win->copy && !Check(hipStreamSynchronize(win->copy),
+                                  "resident weights", error))
+            return false;
           std::fill(win->tags.begin(), win->tags.end(), 1);
           win->ResetMap();
           win->tick = 0;

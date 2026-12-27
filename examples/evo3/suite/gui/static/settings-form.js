@@ -536,7 +536,11 @@ export function createSettingsForm(initial, families, modes, onEdit, initialExte
   function apply(settings) {
     const family = families[settings.model_family];
     choices("speculative", family.speculative.map((id) => [id, ({off:"Off",dflash2:"DFlash2",mtp:"MTP",dspark:"DSpark"}[id]||modes[id].label)]), settings.speculative);
-    choices("reasoning_effort", family.reasoning_effort.map((id) => [id, id === "auto" ? "Auto" : ({minimal:"Minimal",low:"Low",medium:"Medium",high:"High",xhigh:"Extra high",max:"Maximum"}[id]||id)]), settings.reasoning_effort);
+    const labels={minimal:"Minimal",low:"Low",medium:"Medium",high:"High",xhigh:"Extra high",max:"Maximum"};
+    const automatic=family.reasoning_default ? "Auto · "+family.reasoning_default : "Auto";
+    const effort=family.reasoning_aliases?.[settings.reasoning_effort] ?? settings.reasoning_effort;
+    settings={...settings,reasoning_effort:family.reasoning_effort.includes(effort)?effort:"auto"};
+    choices("reasoning_effort", family.reasoning_effort.map(id=>[id,id==="auto"?automatic:labels[id]||id]),settings.reasoning_effort);
     for (const key of scalarKeys) {
       if ($(key).type === "checkbox") $(key).checked = settings[key];
       else $(key).value = settings[key];
@@ -578,7 +582,7 @@ export function createSettingsForm(initial, families, modes, onEdit, initialExte
       const settings = values();
       const family = families[settings.model_family];
       if (!family.speculative.includes(settings.speculative)) settings.speculative = "off";
-      if (!family.reasoning_effort.includes(settings.reasoning_effort)) settings.reasoning_effort = "auto";
+      settings.reasoning_effort = family.reasoning_aliases?.[settings.reasoning_effort] ?? settings.reasoning_effort;
       apply(settings);
     }
     update();

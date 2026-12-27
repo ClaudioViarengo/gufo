@@ -28,9 +28,9 @@ inline const char* SpillDirectory() {
   const char* path = std::getenv("GUFO_KV_OFFLOAD_DIR");
   return path && *path ? path : nullptr;
 }
-inline std::size_t KvDiskRows(){
-  const auto* v=std::getenv("GUFO_KV_EMERGENCY_SSD");
-  return v&&std::string_view(v)=="1"?8192:0;
+inline std::size_t KvDiskRows() {
+  const auto* v = std::getenv("GUFO_KV_EMERGENCY_SSD");
+  return v && std::string_view(v) == "1" ? 8192 : 0;
 }
 inline bool Kv8Enabled() {
   const auto* v = std::getenv("GUFO_KV_Q8");
@@ -47,9 +47,9 @@ bool ConvertKv8(void*, void*, std::size_t, bool, hipStream_t);
 // fits.
 class KvSpill {
 public:
-  static std::shared_ptr<KvSpill> Create(std::size_t row, std::size_t context, std::size_t resident,
-                                         __half* k, __half* v,
-                                         unsigned char* fixed,
+  static std::shared_ptr<KvSpill> Create(std::size_t row, std::size_t context,
+                                         std::size_t resident, __half* k,
+                                         __half* v, unsigned char* fixed,
                                          std::string* error) {
     auto s = std::make_shared<KvSpill>();
     s->row_ = row;
@@ -62,7 +62,7 @@ public:
       Fail(error, "Missing reserved KV prefix");
       return {};
     }
-    s->capacity_ = std::min(context,resident);
+    s->capacity_ = std::min(context, resident);
     s->stride_ = s->capacity_ + (s->q8_ ? 0 : 2048);
     if (s->q8_ && context > s->capacity_ &&
         hipMalloc(reinterpret_cast<void**>(&s->codec_), kBatch * s->encoded_) !=
@@ -214,24 +214,30 @@ private:
           } catch (const std::bad_alloc&) {
           }
         }
-        if(pages.back().empty()){
+        if (pages.back().empty()) {
           // Only the final four tiles may back onto disk. Rebase their
           // file offsets, so a preceding RAM range never creates a hole.
-          const auto tail=max_-2048-capacity_;
-          const auto disk_rows=std::min(tail,KvDiskRows());
-          if(!disk_rows || index*kBatch<tail-disk_rows){
+          const auto tail = max_ - 2048 - capacity_;
+          const auto disk_rows = std::min(tail, KvDiskRows());
+          if (!disk_rows || index * kBatch < tail - disk_rows) {
             pages.pop_back();
-            return Fail(error,"KV RAM reserve reached. Enable Q8 or reduce the context.");
+            return Fail(
+                error,
+                "KV RAM reserve reached. Enable Q8 or reduce the context.");
           }
-          if(!OpenDisk(error)){pages.pop_back();return false;}
+          if (!OpenDisk(error)) {
+            pages.pop_back();
+            return false;
+          }
         }
       }
       auto& page = pages[index];
       auto* host =
           page.empty() ? disk_.data() : page.data() + offset * encoded_;
       auto& file = files_[which];
-      const auto tail=max_-2048-capacity_;
-      const auto file_row=page.empty()?start-(tail-std::min(tail,KvDiskRows())):0;
+      const auto tail = max_ - 2048 - capacity_;
+      const auto file_row =
+          page.empty() ? start - (tail - std::min(tail, KvDiskRows())) : 0;
       if (page.empty() && read) {
         file.seekg(static_cast<std::streamoff>(file_row * encoded_));
         if (!file.read(reinterpret_cast<char*>(host),

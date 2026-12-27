@@ -186,6 +186,7 @@ function drawProjects(){
  $('cards').innerHTML=items.map(j=>'<article class="panel pad card"><div class="row spread">'+engine(j)+status(j)+'</div><h2>'+esc(j.name)+'</h2><small>'+esc(j.id)+' · '+effort(j)+'<br>'+esc(j.folder)+'</small><div class="row">'+btn(j.built?'Avvia nel browser':'Build assente','preview',j.id,'primary',!j.built)+btn('Cartella','folder',j.id)+'</div></article>').join('')||'<p class="empty">Nessun progetto da aprire.</p>';
 }
 function defaultFor(m,level){
+ level=m.aliases?.[level]??level;
  if(m.levels.includes(level))return level;
  if(level==='high'&&m.levels.includes('medium'))return 'medium';
  return 'auto';
@@ -255,6 +256,8 @@ function drawCreate(){
  const newCatalog=JSON.stringify(s.models);
  if(newCatalog!==catalog){
    catalog=newCatalog;
+   const available=levels.filter(v=>v==='auto'||s.models.some(m=>!m.offline&&m.levels.includes(v)));
+   $('default').innerHTML=opts(available,available.includes($('default').value)?$('default').value:'auto');
    $('models').innerHTML=['Gufo','Vulkan'].map(engine=>{
      let group=modelGroups().filter(m=>m.engine===engine);
      return '<div class="group row spread"><strong>'+(engine==='Gufo'?'Gufo '+esc(s.gufoVersion||''):engine)+' · '+group.length+'</strong>'+btn('Tutti / Nessuno','toggleEngine',engine,'link')+'</div>'+
@@ -265,8 +268,9 @@ function drawCreate(){
        if(m.offline)pref.checked=false;
        modelPrefs.set(m.id,pref);
        const current=selectedPreset(m,pref)||m;
-       const effortOptions=opts(m.levels,pref.level).replace('>Auto<',m.presetId?'>Da preset<':'>Auto<');
-       return '<div class="model" title="'+esc(current.id)+'"><input class="modelCheck" type="checkbox" aria-label="'+esc(m.name)+'" data-model="'+esc(m.id)+'" '+(pref.checked?'checked':'')+(m.offline||(m.presetId&&!pref.presetId)?' disabled':'')+'><div class="modelInfo">'+esc(m.name)+presetField(m,pref)+'</div><select data-level="'+esc(m.id)+'" aria-label="Ragionamento per '+esc(m.name)+'" title="'+esc(m.presetId?'Ragionamento del preset · '+current.presetEffort:'Ragionamento')+'" '+(m.levels.length===1||m.offline?'disabled':'')+'>'+effortOptions+'</select>'+turboControl(m,pref)+'</div>'
+       pref.level=defaultFor(current,pref.level);
+       const effortOptions=opts(current.levels,pref.level).replace('>Auto<',m.presetId?'>Da preset<':'>Auto<');
+       return '<div class="model" title="'+esc(current.id)+'"><input class="modelCheck" type="checkbox" aria-label="'+esc(m.name)+'" data-model="'+esc(m.id)+'" '+(pref.checked?'checked':'')+(m.offline||(m.presetId&&!pref.presetId)?' disabled':'')+'><div class="modelInfo">'+esc(m.name)+presetField(m,pref)+'</div><select data-level="'+esc(m.id)+'" aria-label="Ragionamento per '+esc(m.name)+'" title="'+esc(m.presetId?'Ragionamento del preset · '+current.presetEffort:'Ragionamento')+'" '+(current.levels.length===1||m.offline?'disabled':'')+'>'+effortOptions+'</select>'+turboControl(m,pref)+'</div>'
      }).join('');
    }).join('');
    $('catalogInfo').textContent='Scegli il preset sotto il nome del modello. Da preset usa il ragionamento salvato in Gufo. Puoi cambiarlo per la singola prova.';
@@ -313,7 +317,9 @@ async function command(action,ids,extra={}){
 }
 async function configure(ids){
  const d=await api('details',{id:ids[0]});
- openDialog('<h2>Modifica '+ids.length+' prove</h2><p>Lo stesso prompt verrà assegnato a tutte le prove selezionate.</p><label>Prompt comune<textarea id="editText" rows="9" maxlength="24000">'+esc(d.prompt)+'</textarea></label><label>Ragionamento<select id="editLevel"><option value="">Mantieni i singoli livelli</option>'+opts(levels,'')+'</select></label><p class="hint">High passa a Medium se necessario. Per gli altri livelli non disponibili si usa Auto.</p><div class="row">'+btn('Annulla','close')+'<button id="commit" class="primary">Applica modifiche</button></div>');
+ const selected=s.jobs.filter(j=>ids.includes(j.id)).map(j=>s.models.find(m=>m.id===j.model)).filter(Boolean);
+ const common=levels.filter(v=>selected.every(m=>m.levels.includes(v)));
+ openDialog('<h2>Modifica '+ids.length+' prove</h2><p>Lo stesso prompt verrà assegnato a tutte le prove selezionate.</p><label>Prompt comune<textarea id="editText" rows="9" maxlength="24000">'+esc(d.prompt)+'</textarea></label><label>Ragionamento<select id="editLevel"><option value="">Mantieni i singoli livelli</option>'+opts(common,'')+'</select></label><p class="hint">Sono disponibili i livelli comuni ai modelli selezionati.</p><div class="row">'+btn('Annulla','close')+'<button id="commit" class="primary">Applica modifiche</button></div>');
  $('commit').onclick=()=>{const args={prompt:$('editText').value,level:$('editLevel').value};$('modal').close();safe(()=>command('configure',ids,args))};
 }
 async function details(j){
@@ -436,7 +442,7 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('input',e=>{if(e.target.id==='query'){query=e.target.value;drawResults()}});
 $('default').innerHTML=opts(levels,'high');
-$('apply').onclick=()=>{for(const m of modelGroups())modelPrefs.get(m.id).level=defaultFor(m,$('default').value);refreshChoices()};
+$('apply').onclick=()=>{for(const m of modelGroups()){const p=modelPrefs.get(m.id);p.level=defaultFor(selectedPreset(m,p)||m,$('default').value)};refreshChoices()};
 $('prompt').oninput=count;
 $('prompts').onchange=()=>{if($('prompts').value){$('prompt').value=s.prompts[$('prompts').value];count()}};
 $('savePrompt').onclick=()=>safe(async()=>{

@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import struct
 
-from models import MODEL_FAMILIES, REASONING_LEVELS, SPECULATIVE_MODES, validate_model_settings
+from models import MODEL_FAMILIES, REASONING_LEVELS, SPECULATIVE_MODES, native_effort, validate_model_settings
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -299,5 +299,7 @@ def validate_settings(values):
             raise ValueError("Managed KV requires Qwen4 35B.")
         if result["sessions"]!=1 or not result["context"]:
             raise ValueError("Managed KV requires one session and an explicit context size.")
+    # Old saved aliases retain their effective meaning across upgrades.
+    result["reasoning_effort"] = native_effort(result["model_family"], result["reasoning_effort"])
     validate_model_settings(result)
     return result

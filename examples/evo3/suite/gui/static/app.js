@@ -98,7 +98,7 @@ function updateControls() {
     if(active&&live?.weight_offload&&!live.kv_q8){
       const metrics=state.expert_stats||{};
       const released=((metrics.freed_bytes||0)/2**30).toLocaleString(document.documentElement.lang,{maximumFractionDigits:2});
-      addMetric("stat-space",$("weight_offload").nextElementSibling.textContent+" · "+(state.expert_layers||0)+"/40 · "+released+" GiB");
+      addMetric("stat-space",$("weight_offload").nextElementSibling.textContent+" · "+(state.expert_layers||0)+"/"+(state.expert_limit||40)+" · "+released+" GiB");
       if(metrics.fetched){
         const number=n=>(n||0).toLocaleString(document.documentElement.lang);
         addMetric("stat-loaded",t("Experts loaded")+" "+number(metrics.fetched)+" · "+t("Replaced")+" "+number(metrics.evicted));

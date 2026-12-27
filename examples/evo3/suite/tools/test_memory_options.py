@@ -41,6 +41,24 @@ class MemoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             settings.validate_settings(self.values|dict(weight_offload=True,sessions=2))
 
+    def test_long_context_expert_policy(self):
+        from launcher_process import dynamic_expert_environment
+        for context in (8192, 260000, 500000, 516096, 516097, 600000, 600001,
+                        800000, 900000, 1000000):
+            values = settings.validate_settings(self.values | dict(
+                context=context, weight_offload=True, kv_offload=False))
+            args = command.build_command(values)
+            case = int(args[args.index("--context") + 1])
+            self.assertEqual(case, context)
+            env = dynamic_expert_environment(case)
+            self.assertEqual(env["GUFO_DYNAMIC_EXPERTS"], "1")
+            self.assertEqual(env["GUFO_EXPERT_LAYERS"],
+                             "17" if context > 600000 else "9")
+            self.assertEqual(env.get("GUFO_EXPERT_GPU_ROWS"),
+                             "516096" if context > 516096 else None)
+            self.assertNotIn("GUFO_KV_OFFLOAD_DIR", env)
+            self.assertNotIn("GUFO_KV_Q8", env)
+
     def test_runtime_experts(self):
         from io import StringIO
         from types import SimpleNamespace

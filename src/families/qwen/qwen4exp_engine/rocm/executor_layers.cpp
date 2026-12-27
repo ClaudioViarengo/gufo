@@ -2035,8 +2035,14 @@ bool Executor::Moe(const DeviceLayer& l, const float* x, float* out,
   }
   const bool paging = l.expert_window &&
                       (!l.expert_window->limit || l.expert_window->shared > 1);
-  if (paging && !l.expert_window->Load(l, s_.ids, std::size_t(n_tokens) * used,
-                                       stream_, error_msg, !pass_lora_))
+  const auto route_count = std::size_t(n_tokens) * used;
+  // Reuse the pinned counts download for wide paged passes. Limit this
+  // shortcut to CountsTiled, which bounds-checks every expert id.
+  const bool histogram = paging && !fused && route_count >= 8192 &&
+                         c.num_experts <= 512 && ExpertMatrixRows(n_tokens);
+  if (paging && !histogram &&
+      !l.expert_window->Load(l, s_.ids, route_count, stream_, error_msg,
+                             !pass_lora_))
     return false;
   // Keep the counts fresh on device for EVERY pass: narrow passes never
   // download them, but extension stages (CompactRoutes) still build their
@@ -2059,11 +2065,16 @@ bool Executor::Moe(const DeviceLayer& l, const float* x, float* out,
       return false;
     }
   }
+  if (histogram && (!WaitCounts(n_tokens, error_msg) ||
+                    !l.expert_window->Load(l, s_.ids, route_count, stream_,
+                                           error_msg, false, counts_host_)))
+    return false;
   // Only shared experts whose launches all take stream_ overlap (see
   // DefaultMoeFfn).
-  const bool overlap = (ExpertMatrixRows(n_tokens) ||
-                        (decode_overlap_ && n_tokens <= kVecBatch)) &&
-                       !last_only && SharedExpertOverlaps(l, n_tokens);
+  const bool overlap =
+      (ExpertMatrixRows(n_tokens) ||
+       (decode_overlap_ && !paging && n_tokens <= kVecBatch)) &&
+      !last_only && SharedExpertOverlaps(l, n_tokens);
   const ext::qwen::qwen4exp::MoeRouting routing{
       s_.ids,
       s_.weights,

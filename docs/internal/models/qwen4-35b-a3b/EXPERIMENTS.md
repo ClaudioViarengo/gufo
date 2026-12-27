@@ -102,3 +102,12 @@ reports):
 | Q8 MTP cost audit (`--cost-audit 1`) | C1 widths 1–8: 34.1, 41.1, 47.5, 54.4, 61.6, 69.5, 71.3, 87.6 ms; same ratios as the shared table, so Q8 keeps it |
 | Cooperative 4 KB LDS wave-per-token F16 `SmallGemm` (`m >= 512`, `k % 2048 == 0`, `n = 1..8`, plus `n = 1` `SmallGemmPair`, superseding the 16-step `n = 1` path) | **Retained**: Windows `gfx1151` `UD-Q8_K_XL` AR `32.04 -> 37.86 tok/s` (+18.2%), DFlash2 `65.53 -> 77.22 tok/s` (+17.8%), `44–55` VGPRs / 16 waves/SIMD (`0` spills), bit-identical to `SmallGemmRow<kWhole=true>` across `n = 1..8` |
 | Cooperative F16 `SmallGemm` 512-element chunk extension for `k = 2560` (Flash-Next `16384×2560`) | Rejected: `0.97×–1.04×` (regressed at `n = 2, 4, 7` due to 9 barriers/row and 64/256 loader utilization); dispatch restricted to `k % 2048 == 0` |
+
+## Windows RC16 qualification, December 27, 2026
+
+| Change | Outcome |
+| --- | --- |
+| Preserve completed reasoning only for opted-in matching OpenCode history | The second xhigh turn processed 28 new tokens instead of about 2954. Check the context budget. |
+| Gate HIP graphs on stable resident weights | Captures invalidated on movement. The built-in overlap calibration selected serial launches on this machine. No universal decode gain. |
+| Reuse the tiled histogram and order expert uploads on the DMA stream | The first iteration was slower on short continuations after paging. With the return path using the ring, the repeat measured 406.5 vs 403.6 ms median first text, within 1%. |
+| Bounded activation buffers on the hybrid projection | A 32 MiB cap missed the 8192-wide FP32 row blocks. Direct FP32 downloads up to the narrow batch plus tail reduced end-to-end prefill at 4k. |

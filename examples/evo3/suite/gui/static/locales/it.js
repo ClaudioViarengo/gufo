@@ -110,7 +110,7 @@ export const messages = {
   "Experts loaded": "Caricamenti esperti",
   "Replaced": "Sostituzioni",
   "Dynamic MoE weight offloading": "Scarico dinamico pesi MoE",
-  "Q6_K starts fully resident. Swap experts from the GGUF only as the actual context grows. FP16 KV stays on GPU. Disable this option to use KV offloading or Q8.": "Q6_K parte interamente sulla GPU. Scambia gli esperti con il GGUF solo quando serve spazio per i token effettivi. La KV resta in FP16 sulla GPU. Disattiva per usare lo scarico KV o Q8.",
+  "For compatible Qwen4 35B Q6_K models, enter up to 1000000 tokens in Context window. One session, FP16 KV on GPU. Expert weights move as the context grows. Available memory limits capacity and speed.": "Per i modelli Qwen4 35B Q6_K compatibili puoi inserire fino a 1000000 token nella finestra di contesto. Una sessione, KV FP16 su GPU. Il motore sposta i pesi degli esperti al crescere del contesto. Capacità e velocità dipendono dalla memoria disponibile.",
   "Q8 KV quantization": "Quantizzazione KV in Q8",
   "Optional with or without offloading. Reduces KV size but may affect accuracy and speed.": "Funziona anche senza offloading. Riduce lo spazio della KV ma può influire su precisione e velocità.",
   "Weight and KV options require Qwen4 35B and one session. Saved checkpoints are disabled.": "Le opzioni per pesi e KV richiedono Qwen4 35B e una sessione. Disattivano i checkpoint di ripristino.",

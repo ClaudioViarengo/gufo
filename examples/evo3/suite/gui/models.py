@@ -93,6 +93,43 @@ MODEL_FAMILIES = {
 }
 
 
+# Keys match the wire vocabulary, values follow the compiled chat templates.
+# Preserve accepted aliases on input, but offer only distinct settings.
+EFFORTS = REASONING_LEVELS[1:]
+EFFORT_MAP = {
+    'qwen4_35b_a3b':('high',('low','low','high','high','xhigh','xhigh')),
+    'qwen38_27b':('xhigh',('low','low','medium','xhigh','xhigh','xhigh')),
+    'qwen38_flash_next':('xhigh',('low','low','medium','xhigh','xhigh','xhigh')),
+    'inkling_2_mini':('high',('minimal','low','medium','high','xhigh','xhigh')),
+    'nemochonk_nano':('high',('low','low','high','high','max','max')),
+    'deepseek_v4_flash':('high',('low','low','high','high','high','max')),
+}
+
+
+def native_efforts(family):
+    if family == "qwen3moe_42b":
+        return ()
+    if family not in EFFORT_MAP:
+        return EFFORTS
+    return tuple(dict.fromkeys(EFFORT_MAP[family][1]))
+
+
+def native_effort(family, level):
+    if family == "qwen3moe_42b":
+        return "auto"
+    if family not in EFFORT_MAP or level not in EFFORTS:
+        return level
+    return EFFORT_MAP[family][1][EFFORTS.index(level)]
+
+
+for _family, (_default, _levels) in EFFORT_MAP.items():
+    MODEL_FAMILIES[_family].update(
+        reasoning_effort=("auto", *native_efforts(_family)),
+        reasoning_default=_default,
+        reasoning_aliases={key: value for key, value in zip(EFFORTS, _levels) if key != value},
+    )
+
+
 def validate_model_settings(settings):
     family = MODEL_FAMILIES[settings["model_family"]]
     if settings["speculative"] not in family["speculative"]:

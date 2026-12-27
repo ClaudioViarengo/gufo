@@ -104,7 +104,7 @@
   <div class="memory-policies">
     <div>
       <label class="check-label"><input id="weight_offload" name="weight_offload" type="checkbox" aria-describedby="weight-help"><span data-i18n="Dynamic MoE weight offloading">Dynamic MoE weight offloading</span></label>
-      <small id="weight-help" class="hint" data-i18n="Q6_K starts fully resident. Swap experts from the GGUF only as the actual context grows. FP16 KV stays on GPU. Disable this option to use KV offloading or Q8.">Q6_K starts fully resident. Swap experts from the GGUF only as the actual context grows. FP16 KV stays on GPU. Disable this option to use KV offloading or Q8.</small>
+      <small id="weight-help" class="hint" data-i18n="For compatible Qwen4 35B Q6_K models, enter up to 1000000 tokens in Context window. One session, FP16 KV on GPU. Expert weights move as the context grows. Available memory limits capacity and speed.">For compatible Qwen4 35B Q6_K models, enter up to 1000000 tokens in Context window. One session, FP16 KV on GPU. Expert weights move as the context grows. Available memory limits capacity and speed.</small>
     </div>
     <div>
       <label class="check-label"><input id="kv_offload" name="kv_offload" type="checkbox" aria-describedby="kv-help"><span>KV Cache Offloading</span></label>

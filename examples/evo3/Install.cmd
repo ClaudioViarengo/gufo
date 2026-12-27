@@ -1,6 +1,6 @@
 @echo off
 setlocal
-echo Gufo Suite RC15 - Windows x64 - Server or Client
+echo Gufo Suite RC16 - Windows x64 - Server or Client
 echo Server mode only - the first launch checks the NPU search model and downloads missing files from Hugging Face (up to 1.53 GB).
 cd /d "%~dp0"
 "app\python-3.12.10-gui1\python.exe" -B -X utf8 "install.py" %*

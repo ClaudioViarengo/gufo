@@ -285,7 +285,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     project=self.headers.get('X-Gufo-Project','')
                     headers['X-Gufo-Remote']='1'
-                if project and retention.KEY.fullmatch(project):headers['X-Gufo-Project']=project
+                if project and retention.KEY.fullmatch(project):
+                    headers['X-Gufo-Project']=project
+                    chat=self.headers.get('X-Gufo-Chat','')
+                    if re.fullmatch('[a-f0-9-]{36}',chat):headers['X-Gufo-Chat']=chat
             progress = self.headers.get('X-Gufo-Progress', '')
             if re.fullmatch('(primary|compaction|decision)/[012]', progress):
                 headers['X-Gufo-Progress'] = progress

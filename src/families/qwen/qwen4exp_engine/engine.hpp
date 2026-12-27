@@ -217,7 +217,8 @@ public:
   }
   /// Worst-case private device state, including the configured rollback cap.
   [[nodiscard]] std::size_t SessionBytes(core::SessionMode mode,
-                                         std::uint32_t context, bool plan = false) const;
+                                         std::uint32_t context,
+                                         bool plan = false) const;
   /// The part of SessionBytes() a session maps only as it writes it (K/V
   /// regions); zero without demand mapping.
   [[nodiscard]] std::size_t DemandMappedBytes(core::SessionMode mode,
@@ -415,6 +416,10 @@ public:
   [[nodiscard]] static bool EvaluateBatch(
       std::span<const AdvanceRequest> requests,
       std::string* error_msg = nullptr);
+  /// Use the same first-token rule in scheduler preview, direct selection
+  /// and speculative decoding, without changing the saved model logits.
+  [[nodiscard]] std::int32_t SampleNext(sampling::SamplerState& sampler) const;
+
   [[nodiscard]] std::span<const float> Logits() const noexcept {
     return valid_ ? std::span<const float>(logits_) : std::span<const float>{};
   }

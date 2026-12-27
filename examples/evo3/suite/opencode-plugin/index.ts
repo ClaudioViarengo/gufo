@@ -62,6 +62,8 @@ export default Plugin.define({
     const client = keyFile.replaceAll("\\","/").toLowerCase().endsWith("/gufo client/search-session.key")
     let disposed = false
     const sessions=new Map<string,Scope>()
+    // Opaque per-workspace chat nonce. Never send the OpenCode session ID.
+    const chatKeys=new Map<string,string>()
     const fresh=():Scope=>({disabled:false,topic:"",canSearch:false,model:"",first:true,lookup:false,focus:"",direct:false,hits:[],known:new Set(),verify:false,pending:"",failed:false,restored:false,searched:false,explicit:false})
     function scope(id:string){
       let s=sessions.get(id)
@@ -512,6 +514,17 @@ export default Plugin.define({
           booting ??= startGateway().finally(()=>{booting=undefined})
           await booting
         }
+        if (event.kind==="primary" && event.sessionID && url.port==="18090" &&
+            event.model.providerID==="gufo-evox3") {
+          if (!chatKeys.has(event.sessionID)) {
+            if (chatKeys.size>=48) chatKeys.delete(chatKeys.keys().next().value!)
+            chatKeys.set(event.sessionID,randomUUID())
+          }
+          const headers=new Headers(req.headers)
+          headers.set("X-Gufo-Chat",chatKeys.get(event.sessionID)!)
+          req=new Request(req,{headers,redirect:"error"})
+          event.request=req
+        }
         if(sessions.get(event.sessionID)?.disabled)return
         if(client && url.port==="18090"){
           gufoActive=true
@@ -617,6 +630,7 @@ export default Plugin.define({
       disposed = true
       prompts.clear()
       sessions.clear()
+      chatKeys.clear()
       clearInterval(timer)
       if(!client||gufoActive)await send("project", { action: "close" }).catch(() => {})
     }

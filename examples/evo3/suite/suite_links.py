@@ -14,7 +14,7 @@ DESKTOP=Path(os.environ['LOCALAPPDATA'])/'Programs/ai.opencode.desktop/opencode-
 X2=Path(os.environ['LOCALAPPDATA'])/'Gufo-EVO-X2'
 PROJECTS=HOME/'Documents/OpenCode'
 BANK=ROOT/'Banco'/'Studio'
-BUNDLE_VERSION='3.0.0-rc.15'
+BUNDLE_VERSION='3.0.0-rc.16'
 
 def bank_file():
     if PORTABLE:return BANK/'studio.py'
@@ -123,29 +123,35 @@ def discover(config):
         presets.save_document(config,doc)
     return sum(Path(r['settings']['model']).is_file() for r in rows)
 
-EFFORTS=('minimal','low','medium','high','xhigh','max')
+from gui.models import EFFORT_MAP, EFFORTS, native_effort, native_efforts
 TEMPLATE_VARIANT='Default (Template)'
+
 
 def reasoning_profile(settings):
     family=settings['model_family']
     enabled=settings.get('think')!='off' and family!='qwen3moe_42b'
-    # The native Chat API accepts concrete efforts only. Resolve the family's
-    # automatic choice separately from inheriting the launch template.
-    auto='xhigh' if family in ('qwen38_27b','qwen38_flash_next') else 'high'
-    return dict(enabled=enabled,default=settings.get('reasoning_effort','auto'),auto=auto)
+    auto=EFFORT_MAP[family][0] if family in EFFORT_MAP else 'high'
+    return dict(enabled=enabled, family=family,
+                default=native_effort(family,settings.get('reasoning_effort','auto')),auto=auto)
 
 
 def reasoning_variants(model,profile=None,desktop=True):
-    if profile is None:  # Older paired servers only publish the model ID.
-        key=model.casefold()
-        profile=dict(enabled=not key.startswith('qwen3-coder-42b'),
-                     auto='xhigh' if key.startswith(('qwen3.8','qwen38')) else 'high')
+    # Fallback for RC15 LAN profiles without a family field.
+    key=model.casefold()
+    fallback=('qwen3moe_42b' if key.startswith('qwen3-coder-42b') else
+              'qwen38_27b' if key.startswith(('qwen3.8','qwen38')) else
+              'qwen4_35b_a3b' if 'qwen4' in key else
+              'inkling_2_mini' if 'inkling' in key else 'generic')
+    if profile is None:
+        profile=reasoning_profile({'model_family':fallback})
     if not isinstance(profile,dict) or type(profile.get('enabled')) is not bool or profile.get('auto') not in EFFORTS:
         raise ValueError('Invalid template reasoning metadata')
+    family=profile.get('family',fallback)
+    if not isinstance(family,str):raise ValueError('Invalid template family')
     values=[(TEMPLATE_VARIANT,None)]
-    if profile['enabled']:
-        values.append(('auto',profile['auto']))
-        values.extend((effort,effort) for effort in EFFORTS)
+    if profile['enabled'] and native_efforts(family):
+        values.append(('auto',native_effort(family,profile['auto'])))
+        values.extend((effort,effort) for effort in native_efforts(family))
     if desktop:
         return [dict(id=label,body=dict(reasoning_effort=effort)) for label,effort in values]
     return {label:({} if effort is None else dict(reasoningEffort=effort)) for label,effort in values}

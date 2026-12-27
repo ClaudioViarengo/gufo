@@ -1,8 +1,10 @@
+#include <cstdio>
 #include <gufo/ext/experimental/hip_utils.hpp>
 #include <utility>
 
 #include "src/families/qwen/qwen4exp_engine/rocm/executor.hpp"
 #include "src/families/qwen/qwen4exp_engine/rocm/executor_internal.hpp"
+#include "src/families/qwen/qwen4exp_engine/rocm/expert_window.hpp"
 
 namespace gufo::models::qwen4exp::rocm {
 
@@ -12,7 +14,10 @@ namespace gufo::models::qwen4exp::rocm {
 bool Executor::Run(Session& session, std::uint64_t key, bool graph,
                    const std::function<bool()>& pass, std::string* error_msg,
                    bool synchronize, bool warm) const {
-  if (!allow_decode_graphs_)
+  const auto& window = model_->layers().front().expert_window;
+  // Paging has per-step host work that cannot be recorded by HIP.
+  if (!allow_decode_graphs_ ||
+      (window && (!window->limit || !window->rows || window->shared != 1)))
     graph = false;
   // Every pass (and so every capture) ends with its weight prefetches joined.
   const auto body = [&] {
@@ -92,6 +97,10 @@ bool Executor::Run(Session& session, std::uint64_t key, bool graph,
       if (!instantiated) {
         return false;
       }
+      if (window && session.graphs_.empty())
+        std::fprintf(stderr,
+                     "[experts] resident_graph=ready overlap=%d rows=%zu\n",
+                     static_cast<int>(decode_overlap_), window->rows);
       session.graphs_.emplace(key, exec);
     }
     if (!enqueued &&

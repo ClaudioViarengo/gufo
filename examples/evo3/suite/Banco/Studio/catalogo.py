@@ -126,10 +126,17 @@ def gufo_models():
         if not v or any(w in key.lower() for w in ('embed','mmproj')):continue
         group=os.path.normcase(os.path.realpath(v['model']))+'|'+v['model_family']
         m=describe(target.provider,key,p['name'],v.get('context'),v['model_family'],v.get('speculative',''))
+        family=families.get(v['model_family'],{})
+        m['aliases']=family.get('reasoning_aliases',{})
+        if family.get('reasoning_effort'):
+            m['levels']=list(family['reasoning_effort'])
+        if v.get('think')=='off':m['levels']=['auto']
+        current=v.get('reasoning_effort','auto')
+        if current=='auto':current=family.get('reasoning_default','auto')
         m.update(group=hashlib.sha256(group.encode()).hexdigest()[:20],presetId=p['id'],
                  current=p['id']==doc['selected_preset'],modes=available_modes(v,families) if families else [],
                  budgetBase=v.get('reasoning_budget',-1),adaptive=v.get('adaptive_reasoning',False),
-                 presetEffort='off' if v.get('think')=='off' else v.get('reasoning_effort','auto'))
+                 presetEffort='off' if v.get('think')=='off' else m['aliases'].get(current,current))
         yield m
 
 
@@ -167,6 +174,7 @@ def discover(previous=()):
 def effort(model,level):
     if level not in LEVELS:
         raise ValueError('Livello non riconosciuto')
+    level=model.get('aliases',{}).get(level,level)
     if level in model['levels']:
         return level
     if level=='high' and 'medium' in model['levels']:
