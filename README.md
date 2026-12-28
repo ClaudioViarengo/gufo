@@ -6,6 +6,26 @@ A Windows-focused fork of [Gufo v0.44.0](https://github.com/gufo-org/gufo/tree/v
 
 [Windows installation](#windows-installation) · [Run the engine](#run-the-engine) · [GUI and OpenCode](#gui-and-opencode) · [Optimizations](#optimizations) · [Benchmarks](#coding-benchmarks) · [Troubleshooting](#troubleshooting-and-rollback)
 
+## [EVO-X3 RC18 · Windows x64](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.18)
+
+[Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.18/Gufo-Suite-3.0.0-rc.18-Windows-x64.zip) · [Client x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.18/Gufo-Suite-3.0.0-rc.18-Client-x64.zip) · [Source](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.18/Gufo-Suite-3.0.0-rc.18-Source.zip) · [SHA-256](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.18/SHA256SUMS.txt)
+
+**Loop Transformer defaults to Off.** RC18 completed a one-million-token window with the loop disabled at **36.48 tokens/s** and with Adaptive at **32.91 tokens/s**. At 949,975 input tokens the default profile improved generation by **56.7%** over RC17. The new expert memory policy works with either setting.
+
+| Input tokens | RC17 | RC18 Off | RC18 Adaptive |
+|---:|---:|---:|---:|
+| 499,980 | 162.95 | 163.07 | 155.86 |
+| 849,976 | 48.82 | 58.62 | 57.07 |
+| 899,982 | 35.54 | 53.20 | 56.19 |
+| 949,975 | 27.03 | 42.35 | 42.49 |
+| 999,920 | — | 36.48 | 32.91 |
+
+Client generation rates in tokens/s on a Radeon 8060S with IronClad Dual Q6_K, DFlash2, FP16 KV and one session. We extended a cached prompt and generated 80 predictable numeric tokens per request with thinking off. The final request used 999,920 input tokens and generated 80. RC17 stopped below 30 tokens/s. These rates are specific to this workload.
+
+**LongBench v2 with thinking enabled.** RC17 and RC18 Adaptive each scored 9/12 on both IronClad and Qwen4 Standard Q6_K, with inputs up to 357,046 tokens. On three additional cases, IronClad improved from 2/3 to 3/3 and Standard dropped from 3/3 to 2/3. Switching the loop off recovered both regressed answers. These small samples do not establish an overall quality gain or measure comprehension at 1M.
+
+[Method and results](https://github.com/ClaudioViarengo/gufo/blob/v3.0.0-rc.18/docs/internal/models/qwen4-35b-a3b/rc18-results.md) · [Speed data](https://github.com/ClaudioViarengo/gufo/blob/v3.0.0-rc.18/docs/internal/models/qwen4-35b-a3b/rc18-speed.csv) · [Quality data](https://github.com/ClaudioViarengo/gufo/blob/v3.0.0-rc.18/docs/internal/models/qwen4-35b-a3b/rc18-quality.csv)
+
 ## EVO-X3 RC16 · Experimental long-context results
 
 **25/25 selected RULER cases earned full credit** on IronClad Dual Qwen4 35B A3B Q6_K with a Radeon 8060S. The two longest cases tested UUID lookup at **897,076 input tokens** and four-step variable tracking at **899,959 input tokens**. This sample covers three of the 13 RULER tasks.
