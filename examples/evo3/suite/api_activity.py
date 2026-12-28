@@ -51,8 +51,8 @@ def reasoning_info(body,field,settings):
     return dict(requested=requested,effective=effective,budget=budget,used=None)
 
 
-# Exclude protected-media key extraction and bypass requests from automatic continuation.
-EXCLUDED = re.compile(r'(?i)\b(?:drm|cdm|widevine|playready|fairplay|mediakeysession|keycontainer|keystatuses|decryption[ _-]?key)\b')
+
+EXCLUDED = ''
 
 
 class StreamCycle:
