@@ -2,6 +2,7 @@ import {locale} from "./i18n.js";
 
 // Use stable control IDs, never the translated label or a user's field value.
 const help = new Map([
+  ["answer_quality", "Standard riserva spazio alla risposta. Accurata guida la lettura delle fonti. Massima controlla prima di mostrare la risposta, con un massimo di tre generazioni. In streaming solo Massima può riprovare.", "Standard reserves answer space. Accurate guides source reading. Maximum checks before displaying the answer, using up to three generations. Only Maximum can retry during streaming."],
   ["policy-script_hint", "Quando il client offre una shell, suggerisce verifiche con durata e numero di tentativi limitati. Non esegue lo script.", "When a shell is available, suggest bounded checks. No script is run by this switch."],
   ["policy-repeat_hint", "Dopo due cicli suggerisce una verifica unica. Se i risultati cambiano, l’avviso lascia disponibili le operazioni.", "After two cycles, suggest one consolidated check. Different outcomes leave tools available."],
   ["policy-review_hint", "Dal terzo ciclo chiede di valutare i progressi e provare una spiegazione diversa.", "From the third cycle, request a progress assessment and an alternative explanation."],

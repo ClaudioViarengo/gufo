@@ -80,6 +80,17 @@
   <section class="model-section" aria-labelledby="limits-heading">
     <div class="section-head"><h2 id="limits-heading"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h8m4 0h4M4 12h3m4 0h9M4 18h10m4 0h2"/><circle cx="14" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg><span  data-i18n="Generation">Generation</span></h2></div>
     <div class="field-grid generation-grid"><div><label for="context" data-i18n="Context window">Context window</label><input id="context" name="context" type="number" min="0" max="4294967295" step="1" required><small class="hint" data-i18n="Tokens · 0 for model default">Tokens · 0 for model default</small></div><div><label for="max_tokens" data-i18n="Output limit">Output limit</label><input id="max_tokens" name="max_tokens" type="number" min="-1" max="4294967295" step="1" required><small class="hint" data-i18n="Tokens · −1 for unlimited">Tokens · −1 for unlimited</small></div><div><label for="think" data-i18n="Reasoning">Reasoning</label><select id="think" name="think"><option value="on" data-i18n="On">On</option><option value="off" data-i18n="Off">Off</option><option value="auto" data-i18n="Auto">Auto</option></select></div><div><label for="reasoning_effort" data-i18n="Effort">Effort</label><select id="reasoning_effort" name="reasoning_effort"></select></div><div><label for="reasoning_budget" data-i18n="Reasoning budget">Reasoning budget</label><input id="reasoning_budget" name="reasoning_budget" type="number" min="-1" max="2147483647" step="1" required></div><div><label for="preserve_thinking" data-i18n="Keep reasoning in history">Keep reasoning in history</label><select id="preserve_thinking" name="preserve_thinking"><option value="auto" data-i18n="Model default">Model default</option><option value="on" data-i18n="On">On</option><option value="off" data-i18n="Off">Off</option></select></div></div>
+    <div class="field-grid generation-grid">
+      <div>
+        <label for="answer_quality" data-i18n="Answer quality">Answer quality</label>
+        <select id="answer_quality" name="answer_quality">
+          <option value="standard" data-i18n="Standard">Standard</option>
+          <option value="accurate" data-i18n="Accurate">Accurate</option>
+          <option value="maximum" data-i18n="Maximum quality">Maximum quality</option>
+        </select>
+        <small class="hint" data-i18n="Text chat without tools">Text chat without tools</small>
+      </div>
+    </div>
     <div class="adaptive"><label class="check-label"><input id="adaptive_reasoning" name="adaptive_reasoning" type="checkbox"><span  data-i18n="Adaptive budget">Adaptive budget</span></label><span id="reasoning-budget-hint" class="hint"></span></div>
   </section>
 </div>

@@ -1,12 +1,33 @@
 # Gufo Suite EVO-X3 Hybrid
 
-**3.0.0-rc.16 · Windows x64 · Server and OpenCode Client**
+**3.0.0-rc.17 · Windows x64 · Server and OpenCode Client**
 
 Run local language models on a Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) PC and work from a second Windows PC running OpenCode Desktop v2. The server handles generation, image input for compatible models and EmbeddingGemma 2 on the NPU. The client watches authorized project folders, keeps the SQLite FTS5 / FAISS index locally and searches it using the server’s embeddings.
 
-[Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.16/Gufo-Suite-3.0.0-rc.16-Windows-x64.zip) · [Client x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.16/Gufo-Suite-3.0.0-rc.16-Client-x64.zip) · [Source](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.16/Gufo-Suite-3.0.0-rc.16-Source.zip) · [SHA256SUMS.txt](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.16/SHA256SUMS.txt)
+[Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.17/Gufo-Suite-3.0.0-rc.17-Windows-x64.zip) · [Client x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.17/Gufo-Suite-3.0.0-rc.17-Client-x64.zip) · [Source](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.17/Gufo-Suite-3.0.0-rc.17-Source.zip) · [SHA256SUMS.txt](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.17/SHA256SUMS.txt)
 
-## Gufo Suite EVO-X3 Hybrid 3.0.0 RC16
+## Gufo Suite EVO-X3 Hybrid 3.0.0 RC17
+
+Prerelease per Windows x64, non firmata. Il server include il client. I pacchetti non contengono pesi. Aggiorna il server per usare i nuovi profili di risposta.
+
+### Qualità della risposta
+
+In **Generazione → Qualità della risposta** scegli un profilo per il template. Il gateway lo applica a Chat Completions di solo testo senza strumenti. Il livello di ragionamento rimane indipendente.
+
+- **Standard** è il valore iniziale e riserva spazio alla conclusione quando il modello supporta un budget separato.
+- **Accurata** aggiunge la lettura guidata e controlli su date, ruoli e contraddizioni. Con livello automatico regola lo sforzo secondo la richiesta.
+- **Massima** esegue una seconda lettura indipendente. Per i testi lunghi cerca una citazione nella fonte. Se le letture divergono può eseguire un terzo passaggio. In streaming attende la verifica prima di inviare il testo, fino a 4 MiB di dati accumulati. Oltre tale limite inoltra il flusso originale.
+
+Per una singola richiesta usa `gufo_quality` con `standard`, `accurate` o `maximum` su `/v1/chat/completions`. Il gateway può riprovare una volta se la risposta è incompleta. In streaming il recupero è disponibile solo in Massima. Controlla `gufo_quality.status` nella risposta API. Una citazione trovata può comunque sostenere una conclusione sbagliata.
+
+### Prove locali
+
+Su 12 domande LongBench v2 fino a 357.046 token, IronClad Dual Q6_K è passato da 7/12 a 9/12 con Accurata. Qwen4 Standard Q6_K ha mantenuto 9/12. Su altre tre domande difficili, passando da Standard ad Accurata, IronClad ha mantenuto 2/3 e Qwen4 Standard è passato da 2/3 a 3/3. Le prove combinano guida e schema JSON. Il campione ridotto non stima il risultato sull’intero benchmark.
+
+Su tre casi ripetuti per modello, Massima ha impiegato circa il doppio del tempo di Accurata con lo stesso risultato. Quattro verifiche su sei non hanno trovato la citazione esatta. La RC17 conserva il motore nativo della RC16 e i suoi limiti di velocità a contesto lungo. Il Loop Transformer resta fuori da questa versione.
+
+## RC16 · Contesto e ragionamento
+
 
 Prerelease per Windows x64, non firmata. Il pacchetto server comprende anche il client. I pesi dei modelli sono esclusi.
 

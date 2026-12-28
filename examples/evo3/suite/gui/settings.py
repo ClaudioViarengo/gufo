@@ -75,6 +75,7 @@ DEFAULTS = {
     "adaptive_reasoning": True,
     "think": "on",
     "reasoning_effort": "auto",
+    "answer_quality": "standard",
     "preserve_thinking": "auto",
     "kv_offload": False,
     "weight_offload": False,
@@ -122,6 +123,7 @@ FLOAT_LIMITS = {
     "presence_penalty": (-2, 2),
 }
 ENUMS = {"model_family": tuple(MODEL_FAMILIES), "think": ("auto", "on", "off"),
+         "answer_quality": ("standard", "accurate", "maximum"),
          "reasoning_effort": REASONING_LEVELS, "speculative": tuple(SPECULATIVE_MODES),
          "preserve_thinking": ("auto", "on", "off")}
 

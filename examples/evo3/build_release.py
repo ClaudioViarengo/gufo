@@ -3,7 +3,7 @@ import argparse,hashlib,json,sys,os,re,shutil,zipfile,subprocess
 from pathlib import Path
 from install import RUNTIME,sha
 ROOT=Path(__file__).resolve().parent
-VERSION='3.0.0-rc.16'
+VERSION='3.0.0-rc.17'
 BASE='Gufo-Suite-'+VERSION
 def write(p,t):
     p.parent.mkdir(parents=True,exist_ok=True)
@@ -49,7 +49,7 @@ def bank(b,out):
         write(out/name,s)
 def app_files(x,bin_dir,b,tools,out):
     out.mkdir(exist_ok=True,parents=True)
-    for name in ('adaptive.py','read_window.py','api_activity.py','gufo_api.py','gufo-coding.py','hybrid.py','local_models.py','project_index.py',
+    for name in ('adaptive.py','answer_quality.py','read_window.py','api_activity.py','gufo_api.py','gufo-coding.py','hybrid.py','local_models.py','project_index.py',
                  'project_service.py','semantic.py','vision-projectors.json','suite_links.py','turbo_gui.py','Prepara-Embedding.ps1','LICENSE-GUI',
                  'source/src/models/embedding_gemma2/models.lock.json','assets/gufo-logo-192.jpg','focused-read/index.ts','opencode-plugin/index.ts'):
         copy(x/name,out/name)
@@ -129,7 +129,7 @@ def main():
     tree(app,source/'suite',('bin','python-3.12.10-gui1','search-packages'))
     for name in ['README.md','install.py','Install.cmd','build_release.py']:copy(ROOT/name,source/name)
     for test in ('test_vision_profiles.py','test_api_activity.py','test_new_workspace.py','test_banco_npu.py','test_prefetch.mjs',
-                 'test_context_cycle.mjs','test_read_cycles.py','test_npu_usage.py','test_adaptive.py','prepare_ffmpeg.py'):
+                 'test_context_cycle.mjs','test_read_cycles.py','test_npu_usage.py','test_adaptive.py','test_answer_quality.py','prepare_ffmpeg.py'):
         copy(x/'tools'/test,source/'suite/tools'/test)
     for f in ('Build-X3.ps1','requirements-search.txt'):copy(x/f,source/f)
     for name in ('select_model.py','catalog.json','Models.cmd'):copy(ROOT/name,source/name)

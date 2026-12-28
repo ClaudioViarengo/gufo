@@ -8,6 +8,7 @@ from waitress import create_server
 import presets
 import adaptive
 import recovery
+import answer_quality
 import os, subprocess
 from pathlib import Path
 
@@ -349,6 +350,11 @@ def gateway(gui,manager,config,key,refresh):
         if field not in obj:raise Problem(400,'invalid_request','Campo mancante: '+field)
         focused=focus_question(obj,field)
         row=select(obj.get('model'))
+        explicit_quality='gufo_quality' in obj
+        quality=obj.pop('gufo_quality',row['settings'].get('answer_quality','standard'))
+        if quality not in answer_quality.MODES or (explicit_quality and field!='messages'):
+            raise Problem(400,'invalid_quality','Use standard, accurate or maximum on Chat Completions.')
+        eligible=field=='messages' and answer_quality.suitable(obj) and not request.headers.get('X-Gufo-Progress')
         canonical=row['settings']['served_model_name']
         renamed=canonical!=obj['model']
         obj['model']=canonical
@@ -416,11 +422,19 @@ def gateway(gui,manager,config,key,refresh):
             client=obj.pop('gufo_client',None)
             tagged='gufo_budget_job' in obj
             budget=None
+            unprefixed=None
             signal=re.fullmatch(r'(primary|compaction|decision)/([012])',request.headers.get('X-Gufo-Progress','')) if field=='messages' else None
             if field in ('messages','input'):
                 settings=getattr(manager,'budget_settings',{})
                 if signal and policy["clean_context"]:adaptive.agent_history(obj,settings,signal)
                 budget=adaptive.apply(obj,settings,signal,policy)
+                if eligible:
+                    if quality!='standard':
+                        unprefixed=obj['messages'][-1]['content']
+                    answer_quality.prepare(obj,row['settings'],quality,focused)
+                    custom=True
+                    if budget is not None:
+                        budget['limit']=obj['reasoning_budget_tokens']
                 call.set_reasoning(obj,field,settings)
                 if budget is not None:
                     last=getattr(manager,'last_budget',None) or {}
@@ -441,7 +455,7 @@ def gateway(gui,manager,config,key,refresh):
             headers={'Content-Type':'application/json'}
             if client=='opencode' or 'opencode' in request.user_agent.string.lower():
                 headers['X-Gufo-Client']='opencode'
-            body=json.dumps(obj,ensure_ascii=False).encode() if focused or custom or renamed or signal or client is not None or tagged or budget is not None else request.get_data()
+            body=json.dumps(obj,ensure_ascii=False).encode() if explicit_quality or focused or custom or renamed or signal or client is not None or tagged or budget is not None else request.get_data()
             call.capture_instructions(obj)
             while True:
                 conn.request('POST','/v1'+request.path,body=body,headers=headers)
@@ -452,12 +466,20 @@ def gateway(gui,manager,config,key,refresh):
                 try:problem=json.loads(raw)['error']
                 except (KeyError,ValueError,TypeError):problem={}
                 if not isinstance(problem,dict):problem={}
-                # Retry only a pre-generation length rejection, once. Never
+                # Retry only pre-generation length rejections. Never
                 # remove a client-supplied field or retry after streaming.
                 if (history and history.history and upstream.status==400
                         and problem.get('code')=='context_length_exceeded'):
                     for index,*_ in history.history:
                         obj['messages'][index].pop('reasoning_content',None)
+                    history=None
+                    body=json.dumps(obj,ensure_ascii=False).encode()
+                    continue
+                if (unprefixed is not None and upstream.status==400
+                        and problem.get('code')=='context_length_exceeded'):
+                    # Preserve the full user input if only our optional guidance overflows.
+                    obj['messages'][-1]['content']=unprefixed
+                    unprefixed=None
                     history=None
                     body=json.dumps(obj,ensure_ascii=False).encode()
                     continue
@@ -470,15 +492,41 @@ def gateway(gui,manager,config,key,refresh):
                 call.close(status_code,phase)
                 if ephemeral:index.history.forget(call.project)
                 close()
+            def recheck(payload):
+                current=manager.snapshot()
+                if current['pid']!=s['pid'] or current['state']!='ready':return None
+                retry=http.client.HTTPConnection('127.0.0.1',port,timeout=43200)
+                try:
+                    retry.request('POST','/v1/chat/completions',body=json.dumps(payload,ensure_ascii=False).encode(),headers=headers)
+                    response=retry.getresponse()
+                    if response.status!=200:return None
+                    data=response.read(recovery.MAX_JSON+1)
+                    if len(data)<=recovery.MAX_JSON:
+                        result=json.loads(data)
+                        if isinstance(result,dict):return result
+                except (ValueError,http.client.HTTPException,OSError):
+                    return None
+                finally:retry.close()
             def chunks():
                 phase='cancelled'
                 try:
                     chat=field=='messages' and call.loop_info is not None
                     if chat:
                         blocks=recovery.blocks(upstream,tap.stream)
+                        if eligible and quality=='maximum' and tap.stream:
+                            blocks=answer_quality.checked_stream(blocks,obj,recheck,recovery.MAX_JSON)
                     else:
                         blocks=iter(lambda:upstream.read1(65536),b'')
                     for block in blocks:
+                        if eligible and not tap.stream and len(block)<=recovery.MAX_JSON:
+                            try:first=json.loads(block)
+                            except ValueError:first=None
+                            if answer_quality.content(first) is not None:
+                                result,details=answer_quality.review(obj,quality,first,recheck)
+                                if explicit_quality or quality!='standard':
+                                    result['gufo_quality']=details
+                                if result is not first or 'gufo_quality' in result:
+                                    block=json.dumps(result,ensure_ascii=False).encode()
                         try:
                             tap.feed(block)
                             if chat and not tap.stream:tap.eof()

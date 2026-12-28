@@ -1,4 +1,9 @@
 export const messages = {
+  "Answer quality": "Qualità della risposta",
+  "Standard": "Standard",
+  "Accurate": "Accurata",
+  "Maximum quality": "Massima",
+  "Text chat without tools": "Chat di testo senza strumenti",
   "Server settings": "Impostazioni server",
   "Shared settings": "Impostazioni condivise",
   "Save server settings": "Salva impostazioni server",
