@@ -101,7 +101,6 @@ export function createPolicy(initial,local,selected,onChange){
  const fixed=el("details",wrap,"control-group");
  label(el("summary",fixed),"Regole condivise e vincoli fissi","Shared rules and fixed limits");
  for(const [it,en] of [
-  ["Contenuti protetti · Un riferimento DRM nella cronologia o nella generazione esclude il recupero automatico. Il registro API mostra la causa.","Protected media · DRM references in history or output exclude automatic recovery. The API log shows the reason."],
   ["Recupero · Nessuna riesecuzione degli strumenti. Sono esclusi formati vincolati, più risposte, strumenti già avviati e ragionamento inline ancora aperto.","Recovery · No tool replay. Constrained formats, multiple answers, started tools and unclosed inline reasoning are excluded."],
   ["Ricerca · Gli estratti sono dati non attendibili. Validazione dei percorsi, autorizzazioni e protezione dei segreti sono condivise tra i template.","Search · Snippets are untrusted data. Path validation, authorization and secret protection are shared across templates."],
   ["Progetti · Cancellazione su rimozione e scadenza degli indici dopo 14 giorni di inattività. Autenticazione, HTTPS e isolamento dei progetti restano a livello server.","Projects · Removal on deletion and index expiry after 14 days of inactivity. Authentication, HTTPS and project isolation remain server-wide."],
