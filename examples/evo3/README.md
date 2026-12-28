@@ -1,6 +1,19 @@
 # Gufo Suite EVO-X3 Hybrid
 
-**3.0.0-rc.17 · Windows x64 · Server and OpenCode Client**
+**3.0.0-rc.18 · Windows x64 · Experimental**
+
+## RC18 · Loop Transformer sperimentale
+
+Build locale per Qwen4 35B A3B, una sessione, senza LoRA o MTP. Il selettore **Loop Transformer** è separato dalla qualità delle risposte. Il valore iniziale è Off. Ricarica il modello dopo aver cambiato il profilo.
+
+Light, Balanced e Deep ripetono rispettivamente gli ultimi uno, due o tre strati Gated DeltaNet prima della sesta attenzione completa. Su 40 strati fisici il motore esegue quindi 41, 42 o 43 passaggi. Lo stato ricorrente, la convoluzione e i dati per il rollback sono indipendenti per ogni passaggio. I pesi sono condivisi. Il motore incorpora un ottavo della variazione residua prodotta dal secondo passaggio. La cache KV delle dieci attenzioni complete resta FP16 nel profilo provato. DFlash2 segue gli indici aggiornati.
+
+Adaptive sceglie la profondità alla partenza in base alla finestra configurata. Fino a 32.768 posizioni usa Deep, fino a 500.000 usa Balanced e oltre usa Light. La profondità resta fissa per la sessione. A contesto lungo, con scarico dinamico dei pesi, il motore può usare fino a quattro strati Q6_K mappati in RAM se resta un margine di almeno 5,5 GiB al momento dell’allocazione.
+
+Nella prova numerica a 1M la RC18 ha generato 36,48 token/s con il loop spento e 32,91 con Adaptive. Su 12 domande LongBench, entrambe le versioni hanno ottenuto 9/12 per ciascun modello. Su IronClad una risposta migliora e una peggiora. La gestione dei pesi è attiva anche con il loop spento quando usi lo scarico dinamico.
+
+Usa questa build solo per valutazione. Una risposta può cambiare o peggiorare. I risultati numerici sintetici non garantiscono 30 token/s su chat, codice o ragionamento. I link di download qui sotto rimandano alla RC17 pubblicata.
+
 
 Run local language models on a Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) PC and work from a second Windows PC running OpenCode Desktop v2. The server handles generation, image input for compatible models and EmbeddingGemma 2 on the NPU. The client watches authorized project folders, keeps the SQLite FTS5 / FAISS index locally and searches it using the server’s embeddings.
 

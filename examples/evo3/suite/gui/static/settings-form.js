@@ -476,6 +476,9 @@ export function createSettingsForm(initial, families, modes, onEdit, initialExte
     $("reasoning_effort").disabled=noReasoning;
     $("think").disabled=$("model_family").value==="qwen3moe_42b";
     $("preserve_thinking").disabled=noReasoning;
+    const loop = $("loop_transformer");
+    loop.disabled = $("model_family").value !== "qwen4_35b_a3b";
+    if (loop.disabled) loop.value = "off";
     const offload=$("kv_offload"),dynamic=$("dynamic_memory").checked;
     const q8=$("kv_q8"),weights=$("weight_offload");
     offload.disabled=weights.disabled=q8.disabled=$("model_family").value!=="qwen4_35b_a3b";

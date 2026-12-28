@@ -236,6 +236,8 @@ bool HcCombineMoeF16(
 
 /// x[i] = silu(x[i] * scale), in place over `count` floats.
 void SiluScale(float* x, float scale, std::size_t count, hipStream_t stream);
+void RefineLoop(float* output, const float* anchor, std::size_t count,
+                hipStream_t stream);
 /// SiluScale over `rows` rows of `k` that also writes x's Q8_1 rows, each
 /// `k_padded` wide, to `x_q8` as qwen4exp_mmq_quantize_q8_1 would (the padding
 /// blocks are left as they are). False, with nothing launched, unless k and

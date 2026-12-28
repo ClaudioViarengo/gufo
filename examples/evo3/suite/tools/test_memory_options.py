@@ -12,6 +12,16 @@ import settings
 
 
 class MemoryTests(unittest.TestCase):
+    def test_loop_compatibility(self):
+        self.assertEqual(self.values['loop_transformer'], 'off')
+        for loop in ('light', 'balanced', 'deep', 'adaptive'):
+            row = self.values | dict(loop_transformer=loop, speculative='dflash2')
+            self.assertEqual(settings.validate_settings(row)['loop_transformer'], loop)
+            for override in (dict(sessions=2), dict(model_family='generic'),
+                             dict(speculative='mtp'), dict(loop_transformer='unknown')):
+                with self.assertRaises(ValueError):
+                    settings.validate_settings(row | override)
+
     def setUp(self):
         self.values=settings.validate_settings(dict(model_family='qwen4_35b_a3b',
             context=400000,model=str(root/'test.gguf'),sessions=1,cache_disk=True,

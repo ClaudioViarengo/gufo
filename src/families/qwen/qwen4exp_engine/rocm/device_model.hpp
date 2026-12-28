@@ -192,6 +192,16 @@ public:
       const distributed::TpPartition* partition = nullptr);
 
   const Config& config() const noexcept { return config_; }
+  // Alias descriptors, never the session's recurrent state or rollback rows.
+  void RepeatMiddle(std::uint32_t count) {
+    const auto end = layers_.begin() + Config::kLoopEnd;
+    const std::vector<DeviceLayer> repeat(end - count, end);
+    layers_.insert(end, repeat.begin(), repeat.end());
+    config_.loop_layers = count;
+    config_.num_layers += count;
+    if (config_.ple_layer >= static_cast<int>(Config::kLoopEnd))
+      config_.ple_layer += static_cast<int>(count);
+  }
   const DeviceTensor& token_embd() const noexcept { return token_embd_; }
   /// token_embd() as Q8_0 rows, which the DFlash2 drafter embeds from: the
   /// copy Upload kept of a BF16 embedding, else token_embd() itself.

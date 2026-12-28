@@ -221,6 +221,35 @@ std::shared_ptr<Model> Model::Load(
     m->weights_->config.rope_scaling = *options.rope_scaling;
   }
   const Config& c = m->weights_->config;
+  std::uint32_t loop = 0;
+  if (const char* requested = std::getenv("GUFO_LOOP_TRANSFORMER")) {
+    const std::string_view mode(requested);
+    if (mode == "light")
+      loop = 1;
+    else if (mode == "balanced")
+      loop = 2;
+    else if (mode == "deep")
+      loop = 3;
+    else if (mode == "adaptive")
+      loop = options.max_context > 500000
+                 ? 1
+                 : (options.max_context > 32768 ? 2 : 3);
+    else if (mode != "off") {
+      AssignError(error_msg, "Unknown GUFO_LOOP_TRANSFORMER profile");
+      return nullptr;
+    }
+    if (loop && (c.MatchGeometry() != kQwen4_35B_A3BGeometry ||
+                 c.full_attention_interval != 4 ||
+                 options.decode_concurrency != 1 || options.tp_communicator ||
+                 !options.mtp_model_path.empty() || !m->builtin_traversal_ ||
+                 (c.ple_layer >= int(Config::kLoopEnd - loop) &&
+                  c.ple_layer < int(Config::kLoopEnd)))) {
+      AssignError(
+          error_msg,
+          "Loop requires built-in single-session Qwen4 35B without MTP or TP");
+      return nullptr;
+    }
+  }
   if (options.max_context == 0 || options.max_context > c.MaxContextLength()) {
     AssignError(error_msg, "context exceeds the model's " +
                                std::to_string(c.MaxContextLength()) +
@@ -275,6 +304,13 @@ std::shared_ptr<Model> Model::Load(
                                          partition ? &*partition : nullptr);
   if (!m->device_) {
     return nullptr;
+  }
+  if (loop) {
+    m->device_->RepeatMiddle(loop);
+    std::fprintf(stderr,
+                 "[loop] physical=40 logical=%u repeat_begin=%u count=%u "
+                 "gain=0.125 attention=10\n",
+                 40 + loop, Config::kLoopEnd - loop, loop);
   }
   if (m->mtp_weights_ && m->device_->output().format_state != nullptr) {
     // Draft tables copy head rows, which only a GGUF matrix addresses.
@@ -402,10 +438,15 @@ std::shared_ptr<Model> Model::Load(
         HadamardFoldedOrUnreadable(model_path, m->base_metadata_unreadable_);
   if (m->dflash_) {
     exec.dflash2_layers = m->dflash_->TargetLayers();
+    for (auto& index : exec.dflash2_layers)
+      if (index >= Config::kLoopEnd)
+        index += loop;
     exec.dflash2_mixed = m->dflash_->feature() == Dflash2::Feature::kMixedRead;
   }
   exec.bf16_prefill_residual = options.traits->bf16_prefill_residual();
   exec.ops = options.ops;
+  if (loop)
+    m->text_lora_traversal_ = false;
   exec.text_lora = m->SupportsTextLora();
   if (options.tp_communicator != nullptr) {
     auto reduce = gufo::distributed::MakeTpAllReduce(options.tp_communicator);
@@ -536,7 +577,8 @@ std::string Model::DraftIdentity() const {
 }
 
 const Config& Model::config() const noexcept {
-  return weights_->config;
+  return device_ && device_->config().loop_layers ? device_->config()
+                                                  : weights_->config;
 }
 
 void Model::PlaceNgramTable(std::uint64_t host_needed) {

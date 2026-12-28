@@ -2,6 +2,7 @@ import {locale} from "./i18n.js";
 
 // Use stable control IDs, never the translated label or a user's field value.
 const help = new Map([
+  ["loop_transformer", "Ripete da 1 a 3 strati ricorrenti centrali di Qwen4 35B. Adaptive sceglie 3 fino a 32.768 posizioni, 2 fino a 500.000 e 1 oltre. La profondità resta fissa per la sessione. Richiede una sola sessione, senza LoRA o MTP. Può rallentare la risposta o peggiorarne la qualità.", "Repeat 1–3 middle recurrent layers of Qwen4 35B. Adaptive selects 3 up to 32,768 positions, 2 up to 500,000 and 1 above. Depth stays fixed during a session. Requires one session without LoRA or MTP. May slow or degrade answers."],
   ["answer_quality", "Standard riserva spazio alla risposta. Accurata guida la lettura delle fonti. Massima controlla prima di mostrare la risposta, con un massimo di tre generazioni. In streaming solo Massima può riprovare.", "Standard reserves answer space. Accurate guides source reading. Maximum checks before displaying the answer, using up to three generations. Only Maximum can retry during streaming."],
   ["policy-script_hint", "Quando il client offre una shell, suggerisce verifiche con durata e numero di tentativi limitati. Non esegue lo script.", "When a shell is available, suggest bounded checks. No script is run by this switch."],
   ["policy-repeat_hint", "Dopo due cicli suggerisce una verifica unica. Se i risultati cambiano, l’avviso lascia disponibili le operazioni.", "After two cycles, suggest one consolidated check. Different outcomes leave tools available."],

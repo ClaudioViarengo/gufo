@@ -1,5 +1,6 @@
 export const messages = {
   "Answer quality": "Qualità della risposta",
+  "Experimental · Qwen4 35B · Reload model": "Sperimentale · Qwen4 35B · Ricarica il modello",
   "Standard": "Standard",
   "Accurate": "Accurata",
   "Maximum quality": "Massima",

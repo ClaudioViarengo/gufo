@@ -1216,6 +1216,7 @@ bool Executor::CarveRowScratch(
       bytes(T * (model.max_half_cols() + kHalfRowPad) * sizeof(std::uint16_t));
   s.x_q8t = bytes(Q8TiledBytes(T, model.max_q8_cols()));
   s.res = f32(T * hc_dim);
+  s.loop_anchor = c.loop_layers ? f32(T * hc_dim) : nullptr;
   s.res16 = options_.bf16_prefill_residual
                 ? static_cast<std::uint16_t*>(
                       bytes(T * hc_dim * sizeof(std::uint16_t)))
@@ -2041,6 +2042,13 @@ bool Executor::EnsureKv(Session& session, std::uint32_t trunk_end,
         --win->shared;
       }
       win->allocated_rows = target - kKvTileRows;
+      // Exact Q6_K mapping is independent of recurrence. Keep it available
+      // to callers that require the original, single-pass model as well.
+      if (config().MatchGeometry() == kQwen4_35B_A3BGeometry) {
+        if (!Check(hipDeviceSynchronize(), "complete KV migration", error))
+          return false;
+        win->RebalanceMapped();
+      }
       win->Report(end, win->allocated_rows);
     }
   }
