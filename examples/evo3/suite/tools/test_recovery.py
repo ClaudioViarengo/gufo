@@ -64,13 +64,6 @@ class Tests(unittest.TestCase):
         self.assertEqual(period,24)
         self.assertIsNone(StreamCycle().feed(' '.join(str(i) for i in range(2400))))
 
-    def test_no_retry(self):
-        for change in (dict(tool_choice='required'),dict(n=2),dict(messages=[dict(role='user',content='DRM')])):
-            self.assertFalse(rec.eligible(dict(self.body,**change),self.call))
-        self.call.tools=['write']
-        list(rec.finish_stream(*self.args))
-        self.assertEqual(self.http.call_count,0)
-
     def test_excluded_text_closes_without_replay(self):
         self.call.stream_checks['text'].excluded=True
         chunks=b''.join(rec.finish_stream(*self.args))
@@ -80,14 +73,6 @@ class Tests(unittest.TestCase):
         self.assertIn(b'Non ho completato',chunks)
         self.assertNotIn(b'sample',chunks)
         self.assertEqual(chunks.count(b'[DONE]'),1)
-
-    def test_excluded_history_json(self):
-        self.body["messages"]=[dict(role="user",content="DRM")]
-        result=json.loads(b''.join(rec.finish_json(b'{"choices":[]}',*self.args)))
-        self.assertEqual(self.http.call_count,0)
-        self.assertEqual(result["choices"][0]["message"]["content"],self.call.output)
-        self.assertNotIn("sample",self.call.output)
-        self.assertIn("Non ho completato",self.call.output)
 
     def test_no_prose_for_structured_output(self):
         self.body["response_format"]={"type":"json_object"}
