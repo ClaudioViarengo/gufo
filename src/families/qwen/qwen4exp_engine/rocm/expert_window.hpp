@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <gufo/ext/host_budget.hpp>
 #include <gufo/ext/platform/mapped_file.hpp>
 #include <vector>
 
@@ -50,6 +51,64 @@ struct ExpertWindow {
     return n >= 9 && n <= max_dynamic_layers && (n - 1) % banks == 0;
   }
   std::array<Slot, max_dynamic_layers + 1> slots{};
+  // On unified memory a bounded set of read-only Q6_K layers can stay
+  // mapped instead of transferring hundreds of expert slices per token.
+  struct HostLayer {
+    char* host = nullptr;
+    Slot view{};
+  };
+  // Four Q6_K layers are about 2.46 GiB. Keep the driver's host margin.
+  static constexpr unsigned max_mapped = 4;
+  std::array<HostLayer, max_mapped> mapped_layers{};
+  unsigned mapped_count = 0;
+  const Slot* Mapped(unsigned id) const {
+    return id >= 2 && id < 2 + mapped_count ? &mapped_layers[id - 2].view
+                                            : nullptr;
+  }
+  void ReleaseMapped(unsigned keep) {
+    while (mapped_count > keep) {
+      auto& entry = mapped_layers[--mapped_count];
+      (void)hipHostFree(entry.host);
+      entry = {};
+    }
+  }
+  // Called only at a synchronized KV layout change. Keep the staging layer
+  // intact. Failure leaves every not-yet-published layer on normal paging.
+  void RebalanceMapped() {
+    const unsigned goal = shared > 10 ? std::min(max_mapped, shared - 10) : 0;
+    ReleaseMapped(goal);
+    while (mapped_count < goal) {
+      const auto bytes = SlotBytes();
+      if (ext::HostAvailableBytes() < bytes + (5632ull << 20))
+        break;
+      const unsigned id = mapped_count + 2;
+      auto& entry = mapped_layers[mapped_count];
+      void* gpu = nullptr;
+      if (hipHostMalloc(reinterpret_cast<void**>(&entry.host), bytes,
+                        hipHostMallocMapped) != hipSuccess ||
+          hipHostGetDevicePointer(&gpu, entry.host, 0) != hipSuccess) {
+        if (entry.host)
+          (void)hipHostFree(entry.host);
+        entry = {};
+        (void)hipGetLastError();
+        break;
+      }
+      std::size_t offset = 0;
+      for (unsigned j = 0; j < 3; ++j) {
+        const auto size = tags.size() * strides[j];
+        if (!ReadPage(slots[id].offset[j], entry.host + offset, size)) {
+          (void)hipHostFree(entry.host);
+          entry = {};
+          return;
+        }
+        entry.view.ptr[j] = static_cast<char*>(gpu) + offset;
+        offset += size + 4096;
+      }
+      ++mapped_count;
+    }
+    std::fprintf(stderr, "[loop-cache] shared=%u mapped=%u bytes=%zu\n", shared,
+                 mapped_count, mapped_count * SlotBytes());
+  }
   unsigned limit = 0, shared = 1;
   std::size_t baseline = 0, allocated_rows = 0;
   std::uint64_t last_report = 0;
@@ -151,6 +210,7 @@ struct ExpertWindow {
   static constexpr std::size_t chunk = 4u << 20;
   bool attempted = false;
   ~ExpertWindow() {
+    ReleaseMapped(0);
     CloseCopies();
     if (platform::FileValid(file))
       platform::CloseFile(file);
@@ -363,6 +423,8 @@ struct ExpertWindow {
                          hipMemcpyHostToDevice, stream) != hipSuccess)
         return fail("Expert route remap failed");
       predict_layer = layer_id == shared ? 1 : layer_id + 1;
+      if (Mapped(predict_layer))
+        predict_layer = 2 + mapped_count;
     } else {
       auto present = [&](std::size_t i) {
         return tags[i] == layer_id && (!limit || logical[i] == i);

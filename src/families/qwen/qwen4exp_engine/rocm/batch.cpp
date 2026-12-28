@@ -1848,8 +1848,11 @@ bool Executor::ForwardBatchImpl(std::span<const BatchItem> items, bool wide,
       }
       // As a single session's decode: the MoE epilogue and the combine run
       // inside the next layer's fused attention mixer.
+      const bool anchor = c.loop_layers && il + 1 == Config::kLoopEnd;
+      const bool refine =
+          c.loop_layers && il + 1 == Config::kLoopEnd + c.loop_layers;
       const DeviceMixer* next_attn =
-          il + 1 < c.num_layers && !c.IsPleLayer(il + 1)
+          !anchor && !refine && il + 1 < c.num_layers && !c.IsPleLayer(il + 1)
               ? &layers[il + 1].hc_attn
               : nullptr;
       const bool fuse_attn =
@@ -1861,11 +1864,11 @@ bool Executor::ForwardBatchImpl(std::span<const BatchItem> items, bool wide,
         moe_vec_pending_ = false;
         return false;
       }
-      const float* next_norm =
-          il + 1 < c.num_layers
-              ? (c.IsPleLayer(il + 1) ? nullptr
-                                      : layers[il + 1].hc_attn.norm.f32())
-              : model_->hc_head().norm.f32();
+      const float* next_norm = il + 1 < c.num_layers
+                                   ? (anchor || refine || c.IsPleLayer(il + 1)
+                                          ? nullptr
+                                          : layers[il + 1].hc_attn.norm.f32())
+                                   : model_->hc_head().norm.f32();
       UseScratch(base);
       if (fuse_attn && pending_combine_.mixer == nullptr && !res_deferred_ &&
           !defer_residual_ && !moe_pending_) {
@@ -1876,6 +1879,8 @@ bool Executor::ForwardBatchImpl(std::span<const BatchItem> items, bool wide,
           PendingMoeEpilogue(rows);
         CombineBatch(base.res, next_norm, rows);
       }
+      if ((anchor || refine) && !FinishLoop(anchor, rows, error))
+        return false;
       normed = next_norm != nullptr;
     }
     for (std::size_t i = 0; i < items.size(); ++i) {

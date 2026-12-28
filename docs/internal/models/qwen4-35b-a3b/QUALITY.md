@@ -250,3 +250,7 @@ The 25 growing-history and reset checks matched the expected reference
 the transition from resident weights to three shared layers and back. The
 first transition destroyed six captured graphs. Capture resumed on return.
 These are functional checks, not a general numerical or coding evaluation.
+
+## RC18 local candidate, December 28, 2026
+
+Twelve repeated LongBench v2 questions with the Accurate gateway profile, guided reading, a constrained answer letter, temperature 0.1 and seed 42. The longest input contained 357,046 tokens. For both IronClad Dual and Standard Q6_K, RC17 and the single-layer loop scored 9/12. IronClad recovered case 257 and lost case 227. The three additional cases and the speed probe are separate. Changing the loop gain to 1/16 did not recover 227. The loop stays opt-in. The test does not measure comprehension at one million tokens.

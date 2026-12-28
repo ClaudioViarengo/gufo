@@ -402,3 +402,16 @@ the RC16 layer counts throughout. At 600000 positions including generation
 it reached 101.72 client tokens/s vs 101.22 on RC16. At 410093 and 560094
 the RC16 continuations were slower (164.88 vs 184.76 and 128.08 vs 136.73).
 Do not claim a regression-free release. All long runs stayed above 30 tokens/s.
+
+## RC18 local candidate, December 28, 2026
+
+Radeon 8060S, IronClad Dual Q6_K, DFlash2, FP16 KV, one session. We extended a numeric prompt incrementally with cache reuse. Each step generated 80 predictable tokens with thinking off, temperature 0 and seed 10. Client throughput covers 79 intervals from first text to completion. The last prompt reuses 975,169 tokens and adds 24,751. Stop the run at 30 tokens/s or less on the client or engine.
+
+| Input tokens | RC17 | RC18 Off | RC18 Adaptive |
+| ---: | ---: | ---: | ---: |
+| 499,980 | 162.95 | 163.07 | 155.86 |
+| 899,982 | 35.54 | 53.20 | 56.19 |
+| 949,975 | 27.03 | 42.35 | 42.49 |
+| 999,920 | stopped | 36.48 | 32.91 |
+
+The last point had 1,091.0 and 1,051.4 prefill tokens/s for Off and Adaptive. Adaptive selected one extra layer at load. One run per profile cannot establish a minimum for general text, code or reasoning.

@@ -52,7 +52,8 @@ def reasoning_info(body,field,settings):
 
 
 
-EXCLUDED = ''
+# An empty exclusion list still needs a pattern with a search method.
+EXCLUDED = re.compile(r'(?!)')
 
 
 class StreamCycle:

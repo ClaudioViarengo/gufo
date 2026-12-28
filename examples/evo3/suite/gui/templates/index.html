@@ -90,6 +90,17 @@
         </select>
         <small class="hint" data-i18n="Text chat without tools">Text chat without tools</small>
       </div>
+      <div>
+        <label for="loop_transformer">Loop Transformer</label>
+        <select id="loop_transformer" name="loop_transformer">
+          <option value="off" data-i18n="Off">Off</option>
+          <option value="light">Light · +1</option>
+          <option value="balanced">Balanced · +2</option>
+          <option value="deep">Deep · +3</option>
+          <option value="adaptive">Adaptive</option>
+        </select>
+        <small class="hint" data-i18n="Experimental · Qwen4 35B · Reload model">Experimental · Qwen4 35B · Reload model</small>
+      </div>
     </div>
     <div class="adaptive"><label class="check-label"><input id="adaptive_reasoning" name="adaptive_reasoning" type="checkbox"><span  data-i18n="Adaptive budget">Adaptive budget</span></label><span id="reasoning-budget-hint" class="hint"></span></div>
   </section>

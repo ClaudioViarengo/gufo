@@ -925,8 +925,8 @@ private:
   /// (device pointer or null when sizing, payload offset, bytes, name).
   /// Returns the payload size, or 0 once a visit failed.
   template<typename Visit>
-  static std::uint64_t WalkSnapshot(const SnapshotHeader& h,
-                                    const Session* session, Visit&& visit);
+  std::uint64_t WalkSnapshot(const SnapshotHeader& h, const Session* session,
+                             Visit&& visit) const;
 
   /// An activation batch quantized once for the decode GEMVs; `data` is
   /// null when the batch is wide enough for the tiled path.
@@ -1008,6 +1008,7 @@ private:
                   float* mixed, float* inject, std::uint32_t rows,
                   std::string* error) const;
   void CombineBatch(float* res, const float* gamma, std::uint32_t rows) const;
+  bool FinishLoop(bool anchor, std::uint32_t rows, std::string* error) const;
   /// Residual update by the block output plus the grouped norm for the next
   /// mixer (`gamma`); wide batches write it as F16 and tiled Q8. With that
   /// mixer's F32 `inject_w`, the fused MoE combine also leaves its inject
@@ -1455,6 +1456,7 @@ private:
     void* x_q8t;     ///< tiled Q8 activations of a wide batch (W8A8 route)
     void* head_q8;   ///< Q8_1 rows of one WMMA output-head launch (32)
     float* res;
+    float* loop_anchor;
     /// The residual as BF16 between a wide prefill pass's combines.
     std::uint16_t* res16;
     float* xn;

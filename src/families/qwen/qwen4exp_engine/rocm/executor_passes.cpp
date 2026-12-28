@@ -758,7 +758,12 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
       return false;
     }
 
-    const float* next_norm = NextNorm(il);
+    // Both endpoints must settle the deferred MoE write before copying or
+    // blending the four residual streams. Recompute the next grouped norm.
+    const bool anchor = c.loop_layers && il + 1 == Config::kLoopEnd;
+    const bool refine =
+        c.loop_layers && il + 1 == Config::kLoopEnd + c.loop_layers;
+    const float* next_norm = anchor || refine ? nullptr : NextNorm(il);
     const float* next_inject =
         next_norm != nullptr ? InjectWeights(layers[il + 1].hc_attn) : nullptr;
     // Cache updates precede the FFN. Without MTP, only requested head rows
@@ -829,6 +834,8 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
     } else if (!finish(n)) {
       return false;
     }
+    if ((anchor || refine) && !FinishLoop(anchor, n, error_msg))
+      return false;
     normed = next_norm != nullptr;
     // A pass whose n-gram rows were not prefetched (a prompt's first) waits
     // for the table read at the PLE layer: yield right after it as well.
@@ -954,6 +961,18 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
     }
   }
   return true;
+}
+
+bool Executor::FinishLoop(bool anchor, std::uint32_t rows,
+                          std::string* error) const {
+  EnsureRes32(rows);
+  const auto count = std::size_t{rows} * config().HcDim();
+  if (anchor)
+    return Check(hipMemcpyAsync(s_.loop_anchor, s_.res, count * sizeof(float),
+                                hipMemcpyDeviceToDevice, stream_),
+                 "save loop residual", error);
+  RefineLoop(s_.res, s_.loop_anchor, count, stream_);
+  return Check(hipGetLastError(), "loop residual", error);
 }
 
 bool Executor::MixerInput(const DeviceLayer& l, std::uint32_t il,
@@ -1374,7 +1393,8 @@ bool SameGeometry(const SnapshotHeader& h, const SnapshotHeader& mine) {
 
 template<typename Visit>
 std::uint64_t Executor::WalkSnapshot(const SnapshotHeader& h,
-                                     const Session* session, Visit&& visit) {
+                                     const Session* session,
+                                     Visit&& visit) const {
   std::uint64_t offset = sizeof(SnapshotHeader);
   const auto region = [&](void* device, std::uint64_t bytes, const char* what,
                           std::uint64_t row_bytes = 0, bool draft = false,
@@ -1394,7 +1414,7 @@ std::uint64_t Executor::WalkSnapshot(const SnapshotHeader& h,
     return session != nullptr ? &session->attention_[il] : nullptr;
   };
   for (std::uint32_t il = 0; il < h.num_layers; ++il) {
-    if (((il + 1) % h.full_attention_interval) != 0) {
+    if (config().IsLinearLayer(il)) {
       const auto* l = linear(il);
       if (!region(l != nullptr ? l->conv_state : nullptr,
                   std::uint64_t{h.conv_elems} * sizeof(float), "conv state") ||
@@ -1418,7 +1438,7 @@ std::uint64_t Executor::WalkSnapshot(const SnapshotHeader& h,
   const std::uint64_t block_bytes =
       std::uint64_t{h.blocks} * h.indexer_head_dim * sizeof(__half);
   for (std::uint32_t il = 0; il < h.num_layers; ++il) {
-    if (((il + 1) % h.full_attention_interval) == 0) {
+    if (!config().IsLinearLayer(il)) {
       const auto* at = attention(il);
       if (!region(at != nullptr ? at->k_cache : nullptr, kv_bytes, "K cache",
                   std::uint64_t{h.kv_row} * sizeof(__half)) ||

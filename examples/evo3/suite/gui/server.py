@@ -522,6 +522,7 @@ def create_app(config_path, manager, exit_event, ui_port=8090, extension_manager
             with status_lock:
                 manager.kv_ssd_emergency = values["kv_ssd_emergency"]
                 manager.qwen4_engine = values["model_family"] == "qwen4_35b_a3b"
+                manager.loop_transformer = values["loop_transformer"]
                 manager.dynamic_experts = dynamic_experts(values)
                 manager.kv_q8 = values["kv_q8"]
                 manager.kv_context = values["context"] if values["kv_offload"] else 0

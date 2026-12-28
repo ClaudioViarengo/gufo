@@ -286,6 +286,10 @@ class ProcessManager:
             child = None
             staging = None
             env=dict(os.environ,GUFO_X3_STAGE=getattr(self,"x3stage","gpu"))
+            env.pop("GUFO_LOOP_TRANSFORMER", None)
+            loop = getattr(self, "loop_transformer", "off")
+            if loop != "off":
+                env["GUFO_LOOP_TRANSFORMER"] = loop
             for flag in ("GUFO_EXPERT_GPU_ROWS","GUFO_DYNAMIC_EXPERTS","GUFO_EXPERT_LAYERS","GUFO_KV_OFFLOAD_DIR","GUFO_KV_EMERGENCY_SSD","GUFO_KV_Q8","GUFO_KV_GPU_LAYER_MIB","GUFO_KV_RAM_LAYER_MIB"):
                 env.pop(flag,None)
             try:

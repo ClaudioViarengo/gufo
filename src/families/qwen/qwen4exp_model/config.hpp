@@ -64,6 +64,12 @@ struct Config {
 
   std::uint32_t num_layers{0};      ///< Trunk layers (MTP block excluded).
   std::uint32_t num_layers_all{0};  ///< block_count, includes the MTP block.
+  // Execution-only expansion. The GGUF and its tensor indices stay physical.
+  static constexpr std::uint32_t kLoopEnd = 23;  // before full attention
+  std::uint32_t loop_layers{0};
+  [[nodiscard]] std::uint32_t PhysicalLayer(std::uint32_t layer) const {
+    return layer < kLoopEnd ? layer : layer - loop_layers;
+  }
   std::uint32_t hidden_size{0};     ///< n_embd, 2560.
   std::uint32_t vocab_size{0};      ///< 248320.
   std::uint32_t context_length{0};  ///< 262144.
@@ -149,7 +155,8 @@ struct Config {
   }
 
   [[nodiscard]] bool IsLinearLayer(std::uint32_t layer) const noexcept {
-    return layer < num_layers && ((layer + 1) % full_attention_interval) != 0;
+    return layer < num_layers &&
+           ((PhysicalLayer(layer) + 1) % full_attention_interval) != 0;
   }
   [[nodiscard]] bool IsPleLayer(std::uint32_t layer) const noexcept {
     return ple_layer >= 0 && layer == static_cast<std::uint32_t>(ple_layer);
@@ -195,7 +202,7 @@ struct Config {
   /// experts.
   [[nodiscard]] std::optional<Geometry> MatchGeometry() const noexcept {
     for (const Geometry& g : kKnownGeometries) {
-      if (num_layers == g.layers && hidden_size == g.hidden &&
+      if (num_layers - loop_layers == g.layers && hidden_size == g.hidden &&
           hc_low_rank == g.hc_rank && num_heads == g.heads &&
           ssm_num_v_heads == g.ssm_v_heads && num_experts == g.experts &&
           num_experts_used == g.experts_used && expert_ff == g.expert_ff &&

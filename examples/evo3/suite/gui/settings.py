@@ -76,6 +76,7 @@ DEFAULTS = {
     "think": "on",
     "reasoning_effort": "auto",
     "answer_quality": "standard",
+    "loop_transformer": "off",
     "preserve_thinking": "auto",
     "kv_offload": False,
     "weight_offload": False,
@@ -124,6 +125,7 @@ FLOAT_LIMITS = {
 }
 ENUMS = {"model_family": tuple(MODEL_FAMILIES), "think": ("auto", "on", "off"),
          "answer_quality": ("standard", "accurate", "maximum"),
+         "loop_transformer": ("off", "light", "balanced", "deep", "adaptive"),
          "reasoning_effort": REASONING_LEVELS, "speculative": tuple(SPECULATIVE_MODES),
          "preserve_thinking": ("auto", "on", "off")}
 
@@ -296,6 +298,11 @@ def validate_settings(values):
         raise ValueError("served_model_name: enter the model name your API client will use.")
     if result["cache_disk"] and not result["cache_disk_dir"]:
         raise ValueError("cache_disk_dir: choose a folder when disk caching is enabled.")
+    if result["loop_transformer"] != "off":
+        if result["model_family"] != "qwen4_35b_a3b" or result["sessions"] != 1:
+            raise ValueError("Loop Transformer requires Qwen4 35B and one session.")
+        if result["speculative"] not in ("off", "dflash2") or result["lora_adapters"]:
+            raise ValueError("Loop Transformer supports DFlash2 or no draft and no LoRA.")
     if result["kv_offload"] or result["kv_q8"] or result["weight_offload"]:
         if result["model_family"]!="qwen4_35b_a3b":
             raise ValueError("Managed KV requires Qwen4 35B.")

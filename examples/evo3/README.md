@@ -1,10 +1,36 @@
 # Gufo Suite EVO-X3 Hybrid
 
-**3.0.0-rc.17 · Windows x64 · Server and OpenCode Client**
+**[3.0.0-rc.18 · Windows x64](https://github.com/ClaudioViarengo/gufo/releases/tag/v3.0.0-rc.18)**
 
-Run local language models on a Ryzen AI Max+ 395 / Radeon 8060S (gfx1151) PC and work from a second Windows PC running OpenCode Desktop v2. The server handles generation, image input for compatible models and EmbeddingGemma 2 on the NPU. The client watches authorized project folders, keeps the SQLite FTS5 / FAISS index locally and searches it using the server’s embeddings.
+[Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.18/Gufo-Suite-3.0.0-rc.18-Windows-x64.zip) · [Client x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.18/Gufo-Suite-3.0.0-rc.18-Client-x64.zip) · [Source](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.18/Gufo-Suite-3.0.0-rc.18-Source.zip) · [SHA-256](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.18/SHA256SUMS.txt)
 
-[Windows x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.17/Gufo-Suite-3.0.0-rc.17-Windows-x64.zip) · [Client x64](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.17/Gufo-Suite-3.0.0-rc.17-Client-x64.zip) · [Source](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.17/Gufo-Suite-3.0.0-rc.17-Source.zip) · [SHA256SUMS.txt](https://github.com/ClaudioViarengo/gufo/releases/download/v3.0.0-rc.17/SHA256SUMS.txt)
+## RC18 · Prestazioni e qualità
+
+**Loop Transformer è disattivato per impostazione predefinita.** La nuova gestione della memoria degli esperti funziona anche con Off. Il profilo Adaptive è sperimentale.
+
+Su IronClad Dual Q6_K con Radeon 8060S, RC18 ha completato la finestra da un milione di token con 999.920 token in ingresso e 80 generati. A 949.975 token RC18 Off è passata da 27,03 a 42,35 token/s rispetto alla RC17 (+56,7%). La tabella riporta la generazione lato client in token/s.
+
+| Token in ingresso | RC17 | RC18 Off | RC18 Adaptive |
+|---:|---:|---:|---:|
+| 499.980 | 162,95 | 163,07 | 155,86 |
+| 849.976 | 48,82 | 58,62 | 57,07 |
+| 899.982 | 35,54 | 53,20 | 56,19 |
+| 949.975 | 27,03 | 42,35 | 42,49 |
+| 999.920 | — | 36,48 | 32,91 |
+
+Prova numerica progressiva con riuso del prefisso, DFlash2, KV FP16, una sessione e ragionamento disattivato. La RC17 si è fermata al primo risultato sotto 30 token/s. I valori sono misure di un singolo percorso per profilo. La velocità su una chat libera può essere inferiore.
+
+**LongBench v2 con ragionamento attivo.** Su 12 domande selezionate fino a 357.046 token, RC17 e RC18 Adaptive hanno ottenuto 9/12 sia con IronClad sia con Qwen4 Standard Q6_K. Su altri tre casi, IronClad è passato da 2/3 a 3/3 e Qwen4 Standard da 3/3 a 2/3. Off ha recuperato i due casi peggiorati con Adaptive. Il campione non dimostra un vantaggio generale del loop e non misura la comprensione a 1M.
+
+[Metodo e risultati](https://github.com/ClaudioViarengo/gufo/blob/v3.0.0-rc.18/docs/internal/models/qwen4-35b-a3b/rc18-results.md) · [Velocità per passo](https://github.com/ClaudioViarengo/gufo/blob/v3.0.0-rc.18/docs/internal/models/qwen4-35b-a3b/rc18-speed.csv) · [Qualità per domanda](https://github.com/ClaudioViarengo/gufo/blob/v3.0.0-rc.18/docs/internal/models/qwen4-35b-a3b/rc18-quality.csv)
+
+Per provare il loop scegli **Generazione → Loop Transformer** e ricarica Qwen4 35B con una sola sessione, senza LoRA o MTP. Per la prova a 1M è stato attivato lo scarico dinamico dei pesi. Il pacchetto server comprende anche il client. Build Windows x64 non firmata, pesi esclusi.
+
+### Profili e memoria
+
+Light, Balanced e Deep ripetono rispettivamente gli ultimi uno, due o tre strati Gated DeltaNet prima della sesta attenzione completa. Su 40 strati fisici il motore esegue quindi 41, 42 o 43 passaggi. Lo stato ricorrente, la convoluzione e i dati per il rollback sono indipendenti per ogni passaggio. I pesi sono condivisi. Il motore incorpora un ottavo della variazione residua prodotta dal secondo passaggio. La cache KV delle dieci attenzioni complete resta FP16 nel profilo provato. DFlash2 segue gli indici aggiornati.
+
+Adaptive sceglie la profondità alla partenza in base alla finestra configurata. Fino a 32.768 posizioni usa Deep, fino a 500.000 usa Balanced e oltre usa Light. La profondità resta fissa per la sessione. A contesto lungo, con scarico dinamico dei pesi, il motore può usare fino a quattro strati Q6_K mappati in RAM se resta un margine di almeno 5,5 GiB al momento dell’allocazione.
 
 ## Gufo Suite EVO-X3 Hybrid 3.0.0 RC17
 

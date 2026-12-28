@@ -2004,9 +2004,12 @@ bool Executor::Moe(const DeviceLayer& l, const float* x, float* out,
                    std::uint32_t n_tokens, std::string* error_msg,
                    bool last_only) const {
   const Config& c = config();
+  const auto* mapped =
+      l.expert_window ? l.expert_window->Mapped(l.expert_layer) : nullptr;
   if (l.expert_window && l.expert_window->limit &&
-      l.expert_layer > l.expert_window->shared) {
-    const auto& slot = l.expert_window->slots[l.expert_layer];
+      (mapped || l.expert_layer > l.expert_window->shared)) {
+    const auto& slot =
+        mapped ? *mapped : l.expert_window->slots[l.expert_layer];
     auto direct = l;
     direct.expert_window.reset();
     direct.ffn_gate_exps.data = slot.ptr[0];

@@ -11,6 +11,21 @@
 namespace gufo::models::qwen4exp::rocm {
 
 namespace {
+__global__ void RefineLoopKernel(float* output, const float* anchor,
+                                 std::size_t count) {
+  const auto i = std::size_t{blockIdx.x} * blockDim.x + threadIdx.x;
+  if (i < count)
+    output[i] = anchor[i] + 0.125f * (output[i] - anchor[i]);
+}
+}  // namespace
+
+void RefineLoop(float* output, const float* anchor, std::size_t count,
+                hipStream_t stream) {
+  RefineLoopKernel<<<(count + 255) / 256, 256, 0, stream>>>(output, anchor,
+                                                            count);
+}
+
+namespace {
 
 __global__ void EmbedKernel(const void* table, WeightType type,
                             const std::int32_t* tokens, float* res,

@@ -1,6 +1,7 @@
 #include "src/families/qwen/qwen4exp_engine/continuation_identity.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -72,6 +73,9 @@ std::vector<std::uint8_t> Qwen4expCompatibilityIdentity(
              << "draft_max_tokens=" << max_draft_tokens << '\n'
              << "draft_cost_concurrency=" << decode_concurrency << '\n';
   }
+  if (auto* mode = std::getenv("GUFO_LOOP_TRANSFORMER");
+      mode && std::string_view(mode) != "off")
+    identity << "loop=gdn23-gain125-v1-" << mode << '\n';
   const std::string canonical = identity.str();
   return {canonical.begin(), canonical.end()};
 }
